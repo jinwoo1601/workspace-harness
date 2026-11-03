@@ -6,7 +6,7 @@ kind: orchestration
 agents: []
 stops: [the word on the item and target before the promote branch, the merge and the version bump this skill never takes]
 status: active
-bindings: [vc]
+bindings: [{vc: [System, Branch procedure, Check-in procedure, Base-revision reads]}]
 ---
 
 # promote
@@ -30,14 +30,14 @@ The key is read from **the base**, not from the project, because every version-c
 
 Confirm before proceeding:
 - The project holds `.claude/harness.json`, and its `base` points at the base the item goes to.
-- The base's working state is clean enough to branch, per its `vc` binding's reads; anything uncommitted there is shown at the stop.
+- The base's working state is clean enough to branch, per its `vc` binding's base-revision reads; anything uncommitted there is shown at the stop.
 
 ## Workflow
 
 1. **BINDINGS** — read the base's `vc` binding first, before anything else. Absent → stop.
 2. **LOCATE** — the project root: the session's own directory, the walk-up, or the root the human named; then the base, from the manifest's `base`.
 3. **CANDIDATE** — `harness.py doctor --root <project>` names the local items in its `LOCAL` rows. Pick one item with the human, list **its files** (a skill directory is several files, promoted one run per file, onto one branch), and settle the target: `--to <pack>` for an existing pack, or `--new-pack <name> --kind <kind>` for a new one, plus the branch slug.
-4. **HARD STOP — the human's word** on the item, its files, the target pack and the slug, with the base's branch and working state shown, put to the human by `.claude/references/core/ruling-form.md`. Nothing is created before it. A file's bytes travel as they are: show the file, so a machine path or a project-specific line written into it is caught here.
+4. **HARD STOP — the human's word** on the item, its files, the target pack and the slug, with the base's branch and working state shown by its `vc` base-revision reads, put to the human by `.claude/references/core/ruling-form.md`. Nothing is created before it. A file's bytes travel as they are: show the file, so a machine path or a project-specific line written into it is caught here.
 5. **BRANCH** — `promote-<slug>` in the base, per the base's `vc` branch procedure.
 6. **PROMOTE** — `harness.py promote <path> --root <project>` with the target flags, once per file. Every refusal is printed before the first byte; a refusal stops the run and is reported as it stands — never worked around.
 7. **VALIDATE** — `harness.py validate --root <base>`. Green is the last line `validate: PASS` and exit 0. A failure stops the skill before the check-in and is reported with the rows, the branch left in place for the human.

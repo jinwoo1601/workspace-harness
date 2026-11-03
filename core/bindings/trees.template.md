@@ -5,7 +5,7 @@
 - Create procedure: TODO (how a branch and its tree are cut from the main branch)
 - List read: TODO (every tree, with its path and branch)
 - Clean read: TODO (whether one tree has a pending change)
-- Catch-up procedure: TODO (how a branch brings the main branch into its own tree)
+- Catch-up procedure: TODO (how a branch brings the main branch into its own tree and, on a conflict, which leaves the merge open: how its conflicted paths are listed, how a path is marked resolved, how the merge is concluded and how it is undone)
 - Remove procedure: TODO (how a tree is removed after its merge)
 - Writer-branch naming: TODO (the branch a writer tree is cut on)
 - Pool: TODO (writer trees kept for reuse, or `none`)

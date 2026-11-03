@@ -6,6 +6,7 @@
 # =============================================================================
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from pathlib import Path
 
 MANIFEST_REL = ".claude/harness.json"
 BINDINGS_REL = ".claude/bindings"
-WAIT_SECONDS = 10
+WAIT_SECONDS = 30
 LIST_WAIT_SECONDS = 5
 HUB_CHECKOUT = re.compile(r"the main checkout is `([^`]+)`")
 
@@ -68,14 +69,39 @@ def harness_script(root):
     return script if script.is_file() else None
 
 
+def child_env():
+    env = dict(os.environ)
+    venv = env.pop("VIRTUAL_ENV", None)
+    if venv and "PATH" in env:
+        inside = os.path.join(os.path.normcase(os.path.abspath(venv)), "")
+        env["PATH"] = os.pathsep.join(
+            entry for entry in env["PATH"].split(os.pathsep)
+            if not os.path.join(os.path.normcase(os.path.abspath(entry)), "").startswith(inside))
+    return env
+
+
+def first_line(stderr):
+    lines = (line.strip() for line in stderr.decode("utf-8", "replace").splitlines())
+    return next((line for line in lines if line), "no output")
+
+
 def doctor_stdout(root, script):
+    env = child_env()
+    argv = [str(script), "doctor", "--root", str(root)]
     try:
-        result = subprocess.run([sys.executable, str(script), "doctor", "--root", str(root)],
-                                cwd=str(root), stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, timeout=WAIT_SECONDS)
-    except (subprocess.TimeoutExpired, OSError):
-        return b""
-    return result.stdout
+        try:
+            result = subprocess.run(["py", *argv], cwd=str(root), env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    timeout=WAIT_SECONDS)
+        except OSError:
+            result = subprocess.run([sys.executable, *argv], cwd=str(root), env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                    timeout=WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        return b"", None, f"timed out after {WAIT_SECONDS} s"
+    except OSError:
+        return b"", None, None
+    return result.stdout, result.returncode, first_line(result.stderr)
 
 
 def binding_section(text, key):
@@ -145,12 +171,21 @@ def main(argv):
         root = resolve_root(argv)
         script = harness_script(root)
         if script is not None:
-            report = doctor_stdout(root, script)
+            report, code, reason = doctor_stdout(root, script)
             if report:
                 warning = hub_warning(root)
                 if warning is not None:
                     report = before_last_line(report, warning)
                 sys.stdout.buffer.write(report)
+                sys.stdout.buffer.flush()
+            elif code:
+                line = (f"warn  DOCTOR  {script}  harness.py doctor exited {code} "
+                        f"with no report: {reason}\n")
+                sys.stdout.buffer.write(line.encode("utf-8"))
+                sys.stdout.buffer.flush()
+            elif code is None and reason is not None:
+                line = f"warn  DOCTOR  {script}  harness.py doctor {reason} with no report\n"
+                sys.stdout.buffer.write(line.encode("utf-8"))
                 sys.stdout.buffer.flush()
     except Exception:
         pass

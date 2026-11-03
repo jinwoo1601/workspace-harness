@@ -1,6 +1,6 @@
 # vc-git — autoMode fragment
 
-A change to this fragment is a light-lane changeset, reviewed at least at slim and closed only by the human's G2-lite ruling, never delegated to the PM by class (`adr-0100`); a session meeting a refusal proposes such a change as a light-lane item and never widens this fragment in place.
+A change to this fragment is a light-lane changeset, reviewed at least at slim and closed only by the human's G2 ruling, never delegated to the PM by class (`adr-0100`); a session meeting a refusal proposes such a change as a light-lane item and never widens this fragment in place.
 
 Each entry under `## allow` and `## environment` is one line opening `Harness:`, the tag that tells the harness's entries from the human's own untagged ones, which are never touched; its wording is provisional → the tuning pass.
 

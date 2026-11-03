@@ -2,6 +2,187 @@
 
 One section per release, newest first, in plain language.
 
+## 1.2.0
+
+1.2.0 is a minor release: `upgrade` carries it on its own and asks the questions it needs, among
+them, now, whether to adopt, merge or keep, slot by slot, a binding value a pack has revised. It
+also withdraws five packs from the public release; read Removed before you upgrade a project.
+
+### Added
+
+- The operator guide, `guide/`, ships in the release for the first time: an index and nine pages
+  for people who have done the setup and now run their own work on the harness, from a worked
+  first run through sessions, gates, parallel work, stops, bindings and upgrading to the words
+  that start each skill. The README links it.
+- `deliverable-path`, a path for work whose product is a made thing, such as a document, a deck
+  or a video, rather than a change to a system. A feature on it runs requirements, then an
+  outline you approve at its own G1, then a build made from that outline, one review pass, and
+  rounds of your reactions until you call G2. The outline lives on after G1, recording each
+  revision; the path has no architecture doc, phase plan, product docs or lite form. Its five
+  skills are `deliverable-requirements`, `deliverable-outline`, `deliverable-build`,
+  `deliverable-review` and `deliverable-iterate`.
+- `prototype-path`, for work whose first need is to find out what to build. `g0-open` opens a
+  prototype from one question on a `proto-<topic>` branch, from a backlog row or before any
+  design. Its requirements doc, in the topic's design folder, holds the question, what will count
+  as learned enough and what is out. Each round is built with no plan and no review and ends on
+  your direction, until a closing G1 locks the findings as a design doc on a `design-<topic>`
+  branch cut from the main branch, carrying the topic's design folder and nothing else. The
+  prototype's code never merges: the `proto-` branch stays, unmerged, as the record, and the
+  gates refuse it. Its two skills are `prototype-requirements` and `prototype-round`; no preset
+  composes it, so a project adds it by name.
+- Paths: a pack can declare the path a piece of work takes after its requirements, with its
+  stages, the G2 preflight items it runs and its review depth; the feature track declares
+  `development`. A backlog row names its path as ``Path: `<path>`.`` before its Full or Lite
+  mark: `g1-lock` shows each feature's proposed path beside its mark, a path you change at G0 is
+  written into the row, and `validate` fails a row naming a path no composed pack supplies, or a
+  Lite row naming any path but `development`. `harness.py doctor --paths` lists the paths your
+  packs supply, and `--feature <feature>` or `--name <path>` reads one. `orient` proposes the
+  skill for the stage a branch's STATUS line names, and `doctor` warns where that stage does not
+  fit its path.
+- A workspace hub session, the hub session of the project the `workspace` preset makes, runs
+  upgrade rounds across your projects: it finds the projects behind the release, sends each one's
+  hub session a `ROUND` request once you agree, and gathers their outcome lines into one report.
+  Each project still upgrades in its own hub session, behind its own dry run and your word there,
+  and the `upgrade` skill run over several projects applies only those whose hub session is not
+  running, save its own.
+- The trees contract every project carries ends on a map of eighteen acts in a branch's life,
+  each with the one owner that does it, you, the hub session, a branch session or a workspace hub
+  session, and what holds it.
+- With `trees` filled, a call refused in a branch session, or to one of its agents, is never
+  retried another way: the branch reports `BLOCKED` and puts its own stop, with one line for you
+  to run with `!` in the hub terminal where the act has one. You answer `Hold`, or
+  `Ran it in the hub`, or `Done another way` where there is no line, and the branch reads the
+  effect from evidence before it goes on. The hub session relays one line to you pointing at the
+  blocked session and logs the refusal, ruling nothing and taking no branch act; an agent reports
+  a refused call on a `refused` line of its own.
+- `scripts/hub.py scratch-clear` empties a project's `.scratch/`, keeping any directory whose hub
+  write has not landed. A gate's close-out runs it in a project without trees, a hub session's
+  own handoff runs it on the hub, keeping the new brief, and the hub session runs it on your
+  word; a branch tree's `.scratch/` goes with the tree.
+- `scripts/hub.py sweep-handoffs` deletes the old briefs piled up under the hub's
+  `memory/handoffs/` in one commit, keeping any a branch's STATUS line still cites, and its
+  commit message says how to read a removed file back. Your settings ask before it runs, and a
+  gate's close-out deletes the brief its own branch cited.
+- In a project with pack sources whose `trees` binding names release files, a merge into the main
+  branch checks, last under the hub lock, that each pack the branch changed carries a
+  version above the main branch's. A tie or a lower version is raised by the part the branch last
+  raised, with no ruling; where the branch raised none, nothing merges and the session stops for
+  you.
+- Light lane: a fix that touches only your product docs is written by the agent your
+  `product-docs` binding's *Reconciling agent* slot names, and only after your G2 acceptance of
+  the work those pages record, quoted from the record or asked for then.
+
+### Changed
+
+- `upgrade`'s report names two kinds of binding slot per bindings file: on a `slots unfilled:`
+  line, the slots still `TODO` in a section you answered only in part, which `doctor` also warns
+  of as `UNFILLED`; and on a `slots to revisit:` line, each slot your project has filled whose
+  shipped value a pack has revised since your last upgrade. `upgrade` rules on each slot to
+  revisit: its stop shows the template's value beside yours and asks you, one slot at a time, to
+  adopt it, merge it into yours or keep yours. An agent writes an adopted or merged value into
+  your bindings file, and the skills that copy it are recomposed. `vc-git` declares its revised
+  slots too, among them the branch procedure, which gains the prototype form and its carry, and
+  the catch-up procedure.
+- The doctor check that runs as a session starts waits at most 30 seconds for `harness.py doctor`.
+  A check still running then gives one warning line in place of its report:
+  `warn  DOCTOR  <script>  harness.py doctor timed out after 30 s with no report`.
+- A `scripts/hub.py write` that meets the hub lock held now waits up to 60 seconds, not 10, for
+  its release before it refuses.
+- Each composed skill carries, per binding key it reads, only the slot lines it declares and any
+  line your project added that no pack template has, with no interview line; a line you add
+  reaches the skills that read its key at your next `upgrade`. `validate` and `doctor` fail a
+  composed skill file that names a slot it did not declare, and `doctor --slots` lists the slots
+  of whole keys that no composed skill names.
+- `new-project` and `add-pack` recompose the project's skills after the binding interview and
+  before `validate`, so the skills carry your answers from the start.
+- In a project whose `trees` binding is filled, a branch is brought level with the main branch in
+  its own tree before its review and again before its gate. A conflict there no longer stops for
+  you: the agent that owns the file resolves it, unless it needs a new decision, the review
+  covers what the catch-up brought, and the gate shows it to you. `scripts/hub.py level-check`
+  reports whether a branch is behind, and every gate reads it. `upgrade` names the `trees`
+  binding's *Catch-up procedure* slot to revisit where your line still says a conflict stops.
+- A hub session no longer hands off at the context bound: it files what only its context holds
+  and carries on, compacting through Claude Code's idle compaction and the `--autocompact` window
+  the `session-launch` binding's *Hub session name* slot now offers for the hub's open command,
+  which `upgrade` names to revisit where you filled it before. After a compaction it is told to
+  re-read state from disk and invoke again any skill in flight. It hands off only on your word,
+  and you open its successor. Branch sessions hand off as before.
+- A handoff writes its brief into one fixed file of the tree the next session opens in,
+  `.scratch/session-brief.md`, cleared first and replaced by the next handoff, and only after its
+  records, the dated-note entry and the branch's STATUS line, have landed; the brief points at
+  them and carries no rulings. Briefs are no longer written under the hub's `memory/handoffs/`.
+  Only the hub session writes the hub's file: a branch session whose next session opens in the
+  hub leaves a note instead.
+- The write guard refuses a write of that file, or a `HANDOFF` line, unless the `handoff` skill
+  ran in the session, and refuses a brief missing `## Objective`, `## Lane`, `## Context` or
+  `## Next steps`, or the `read <date>, <branch>@<revision>` stamp that opens `## Context`.
+- A fact a brief carries from a handoff, a note or a recon report is stamped with the time and the
+  head it was read at, and the session or agent that reads the brief re-verifies it before acting
+  on it.
+- Every stop to you goes through AskUserQuestion, whose push reaches your phone: the stop-line
+  hook blocks, once, a turn that ends on a stop waiting for you with no such question asked since
+  your last prompt.
+- When a successor's `STARTED` names the session it took over from, the hub session first waits,
+  up to 300 seconds, for that session's child processes to end; one still running then stops
+  nothing, and you hear one line naming it. The Claude Code CLI reference each project carries
+  warns that reviving a session with any flag besides `--bg` and `--resume` starts a copy and
+  leaves the session unrevived.
+- When `close-tree` removes a tree it tells you one line: the tree removed and the branch kept,
+  the branch's `FINISHED` detail, such as its merge commit, what the merge frees and what it
+  leaves owed, and anything the hub session holds as waiting on that branch.
+- A review's last check no longer runs your verification commands again where a green, full run
+  on a clean tree already passed the same commit: it reuses that run's report and records the
+  reuse. A moved commit, docs included, or a dirty tree runs them again. `upgrade` lists the
+  version-control binding's *Base-revision reads* slot as one to revisit, and you rule on it
+  there: adopt or merge the new read of the current commit to turn the reuse on, or keep your
+  own, in which case the check runs as before.
+- Budgets: a gate fails only a budget it can still trim, the architecture doc's body and STATUS,
+  and puts that failure to you before its packet, one question per budget: Waive or Trim. A
+  waiver is one line in the session's dated note, never a Deferred entry. A plan file over its
+  budget no longer fails a gate: `doctor` warns, and `harness.py budget --plan <path>` shows its
+  size while it is planned. STATUS is measured without its open branch entries, each held
+  instead to the `board` binding's new *STATUS entry cap*, a warning only.
+- The constitution holds only the rules every path shares; the development path's own steps and
+  its lite allowance move to a reference its skills read at the start of each stage, so a session
+  on another path or in the light lane no longer loads them.
+- The `system-design-doc` skill's deliverable form holds the design's intent alone, its parts
+  cut from it in the requirements of the path the backlog row names. Words you dictate for the
+  whole go in the doc's `## Intent`; words for one part are kept verbatim in a recon file the doc
+  cites until that path's requirements quote them.
+- A new architecture doc carries a one-line pointer to the as-built charter, kept in the
+  `architecture-doc` skill's references, in place of the charter's full text; a doc that already
+  carries the text keeps it.
+
+### Fixed
+
+- A session launching its successor first removes the duplicates from PATH. Each launched
+  session inherited its launcher's PATH and added to it, so over many handoffs PATH grew until
+  `cmd.exe` read nothing past 8191 characters, the List command failed and the launch stopped.
+- The hub session never stopped a predecessor revived or respawned after its successor started,
+  since either resets a session's start time. Sessions at a tree are now ordered by their first
+  start, the earlier of their transcript's first time and that start time.
+
+### Removed
+
+- The packs `art`, `audio`, `narrative`, `playtest` and `ui-ux`, which 1.1.1 shipped, are
+  withdrawn from the public release. No pack the release ships requires any of them and no preset
+  it ships names them, so a project that composed none of them updates from 1.1.1 by the README's
+  usual steps: check out the newer tag in the clone, then `upgrade --dry-run`, then `upgrade`. A
+  project that composed any of them cannot move to 1.2.0: with the clone at `v1.2.0`, `upgrade`
+  refuses with
+  `upgrade: refused — manifest names pack <name>, which is not in the base`, and `doctor` and
+  `validate` both fail with that same
+  `manifest names pack <name>, which is not in the base` row. Such a project can keep its release
+  clone at `v1.1.1`, without checking out `v1.2.0`, and its own composed files keep working as
+  they did. 1.2.0 has no command that removes a pack from a project.
+- "G2-lite" is retired as a gate name. Your close of light-lane work is G2, its class beside it:
+  the `g2-lite` skill heads its question `G2 · light lane · <class>` and records the close as
+  `G2 ACCEPTED (light lane · <class>, <date>)`. A close the classes binding delegates is a close
+  by class, not a G2. The `g2-lite` skill keeps its name, and `g2-accept` refuses light-lane work,
+  pointing to it.
+- `harness.py close-class` no longer takes `--brief`: it reads a batch from the branch's STATUS
+  block, and a call that still passes `--brief` is refused, which sends the close to your G2.
+
 ## 1.1.1
 
 1.1.1 withdraws the Plastic SCM pack, `vc-plastic`, from the public release. Nothing else

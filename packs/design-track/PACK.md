@@ -1,7 +1,7 @@
 ---
 name: design-track
 kind: workflow
-version: 0.7.0
+version: 0.10.0
 status: active
 removal-date: null
 description: The design lane — the system design doc, its quality bar, and the ADR convention for a fork resolved on a design branch and locked at G1.

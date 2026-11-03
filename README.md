@@ -40,7 +40,7 @@ question unanswered stops and says so.
 and a validator checks the structure; written rules cover only what takes judgment.
 
 **Small fixes take the light lane.** Issue and maintenance work skips G0 and G1, is still
-reviewed, and closes at G2-lite, a lighter acceptance.
+reviewed, and closes at G2 on your ruling, or by class where the binding delegates it.
 
 ## What's in it
 
@@ -50,7 +50,7 @@ In the release you clone:
 - Packs: bundles of agents, skills, hooks and references. `core` goes into every project;
   each other pack adds a track of work or a tool. `harness.py list` names them.
 - Presets: named lists of packs to start a project from.
-- `scripts/harness.py`: the tool behind `list`, `scaffold`, `doctor` and `upgrade`.
+- `scripts/harness.py`: the tool behind `list`, `scaffold`, `doctor`, `upgrade` and `automode`.
 
 In each project:
 
@@ -75,8 +75,9 @@ picks the skill. Which skills you have depends on your packs. A typical run:
 - "Open a new feature", for each feature in the backlog: you agree its scope (G0); then come
   its requirements, its architecture, and a plan for each phase. "Implement phase N" builds a
   phase; a review follows; "Accept the feature" (G2) closes it.
-- "Tackle an issue." A small fix runs in the light lane and closes at G2-lite.
+- "Tackle an issue." A small fix runs in the light lane and closes at G2 or by class.
 - Long work spans sessions: each writes a handoff brief that the next one starts from.
+- For more depth, see the guide: [guide/README.md](guide/README.md).
 
 ## Setup
 
@@ -130,6 +131,22 @@ py <clone>/scripts/harness.py upgrade --root <project> --dry-run
 py <clone>/scripts/harness.py upgrade --root <project>
 ```
 
+`doctor` warns `AUTOMODE` until your Claude Code auto mode settings hold the entries your
+packs add. Run the `automode` command the warning names. Without `--apply` it prints the
+entries and their diff and writes nothing:
+
+```bash
+py <clone>/scripts/harness.py automode --root <project>
+py <clone>/scripts/harness.py automode --root <project> --apply
+```
+
+Run the `--apply` line in your own terminal: Claude Code's shell refuses it. It rewrites your
+user settings file, `~/.claude/settings.json`: `autoMode.allow` and `autoMode.environment`
+start with `"$defaults"` and the harness's entries, each beginning `Harness:`, and your own
+entries and the rest of the file are kept. Use the `--root` the warning names: `<project>`, or
+the folder above it when that folder is a project too. Then run `claude auto-mode critique`.
+Run it again whenever `doctor` warns `AUTOMODE`, for example after an `upgrade`.
+
 ## Walkthrough: a fresh Windows machine
 
 1. Install the tools under Setup.
@@ -140,8 +157,11 @@ py <clone>/scripts/harness.py upgrade --root <project>
 6. Create a project: `py <clone>/scripts/harness.py scaffold <project> --preset <name>`. It
    prints the bindings to fill.
 7. Check it: `py <clone>/scripts/harness.py doctor --root <project>`. It names each binding
-   still to fill and ends `doctor: FAIL`, exiting non-zero, until they are filled.
+   still to fill and ends `doctor: FAIL`, exiting non-zero, until they are filled. An
+   `AUTOMODE` warning there clears in step 9.
 8. Open Claude Code in `<project>` and fill the bindings `doctor` named.
+9. Run `doctor` again. If it warns `AUTOMODE`, run the `automode` line it names in your own
+   terminal, as described under Getting a release.
 
 Notes:
 

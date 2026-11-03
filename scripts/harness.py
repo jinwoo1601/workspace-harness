@@ -2,7 +2,7 @@
 # =============================================================================
 # Purpose:  Base repository command line: the thirteen commands list, validate, scaffold, add, doctor, upgrade, promote, outline, usage_report, budget, bounds, close-class and automode
 # Layer:    Scripts
-# Owns:     Row (named tuple), Slot (named tuple), BudgetItem (named tuple), Entry (named tuple), AutomodeEntry (named tuple), AutomodeRead (named tuple), AutomodeRefusal (named tuple), PromoteMapping (named tuple), UsageSession (named tuple), FrontmatterError (exception class), Pack (dataclass), Composition (dataclass), ClassificationError (exception class), Project (dataclass), Outcome (dataclass), UpgradeRun (dataclass)
+# Owns:     Row (named tuple), Slot (named tuple), BudgetItem (named tuple), StatusMeasure (named tuple), Entry (named tuple), Judged (named tuple), AutomodeEntry (named tuple), AutomodeRead (named tuple), AutomodeRefusal (named tuple), PromoteMapping (named tuple), UsageSession (named tuple), BacklogRow (named tuple), FrontmatterError (exception class), Pack (dataclass), Composition (dataclass), ClassificationError (exception class), Project (dataclass), Outcome (dataclass), UpgradeRun (dataclass)
 # Depends:  (none)
 # =============================================================================
 
@@ -43,7 +43,7 @@ SCHEMA_NAMES = ("pack", "agent", "skill", "manifest")
 
 MANIFEST_REL = ".claude/harness.json"
 
-HARNESS_VERSION = "1.1.1"
+HARNESS_VERSION = "1.2.0"
 
 MANAGED_START = "<!-- harness:managed:start -->"
 
@@ -61,7 +61,9 @@ BINDING_START_LINE = re.compile(
 
 BINDING_END_LINE = re.compile(r"<!-- harness:binding:end ([a-z][a-z0-9-]*) -->")
 
-BINDING_KEY_LINE = re.compile(r"^- `([a-z][a-z0-9-]*)` \(")
+BINDING_KEY_LINE = re.compile(r"^- `([a-z][a-z0-9-]*)` (?:\[([^\]]*)\] )?\(")
+
+BINDING_BRACKET_LINE = re.compile(r"^- `([a-z][a-z0-9-]*)` \[")
 
 TOP_HEADING = re.compile(r"#{1,2} ")
 
@@ -87,6 +89,10 @@ PACK_KINDS = ("core", "vc", "workflow", "platform", "docs", "craft", "knowledge"
 
 PACK_IDENTIFIER = "^[a-z][a-z0-9-]*$"
 
+PATH_PREFLIGHT_ITEMS = (1, 2, 3, 4, 5, 6)
+
+DEPTH_PROFILE_ROW = re.compile(r"\|\s*\*\*([^*|]+)\*\*\s*\|")
+
 PROMOTE_STUB_DESCRIPTION = ("A pack promoted from a project; describe what it is for and "
                             "when a project composes it.")
 
@@ -100,6 +106,11 @@ DOCTOR_RULING = re.compile(r"^- ([A-Z]+) (\S+) (\d+) (\d{4}-\d{2}-\d{2})$")
 
 RULABLE_CODES = ("CHANGELOG", "DEFERRED")
 
+CODEX_PAGES = "docs/codex"
+
+CODEX_PAGE_VERSION = re.compile(
+    r"^`([^`]+)/PACK\.md` declares the pack at version `(\d+\.\d+\.\d+)`", re.MULTILINE)
+
 ATX_HEADING = re.compile(r"#{1,6} ")
 
 CODE_FENCE = re.compile(r"\s*(```|~~~)")
@@ -107,15 +118,32 @@ CODE_FENCE = re.compile(r"\s*(```|~~~)")
 BUDGET_SLOTS = (("board", "STATUS budget", "status"),
                 ("process-docs", "Architecture-doc body budget", "body"),
                 ("process-docs", "Plan-file budget", "plan"),
-                ("process-docs", "Brief budget", "brief"))
+                ("process-docs", "Brief budget", "brief"),
+                ("board", "STATUS entry cap", "entry"))
 
 UNBOUND_VALUES = ("todo", "none")
 
 SLOT_KB = re.compile(r"(?<![\d.,])(\d+) KB\b")
 
+SLOT_BYTES = re.compile(r"(?<![\d.,])(\d+) bytes\b")
+
 SLOT_SPAN = re.compile(r"`([^`]*)`")
 
 SLOT_CHARACTERS = re.compile(r"(\d+)\b")
+
+STATUS_ENTRY = re.compile(r"- \*\*`([^`]+)`(?:\*\*|\s|:)")
+
+STAGE_HEAD = re.compile(r"- \*\*`([^`]+)`\*\*: (.*)")
+
+BACKLOG_FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
+
+BACKLOG_TABLE_LINE = re.compile(r" {0,3}\|")
+
+BACKLOG_ALIGNMENT = re.compile(r":?-+:?")
+
+BACKLOG_BOUNDARY = re.compile(r"[.!?][)\]\"'*_]*\s+")
+
+BACKLOG_PATH = re.compile(r"Path: `([^`]*[^`\s][^`]*)`\.")
 
 LINE_CAP = 200
 
@@ -161,11 +189,15 @@ CLOSE_TRIGGERS = (("binding", (".claude/bindings/*.md", "bindings/*.template.md"
 
 CLOSE_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
+CLOSE_BATCH = re.compile(r"(?<=[\s,;·])batch ([^\s,;·]+(?:, [^\s,;·]+)*)")
+
 READ_SUBCOMMANDS = (("harness", ("list", "validate", "doctor", "outline", "budget", "bounds",
                                  "upgrade --dry-run")),
                     ("hub", ("sessions-at", "predecessor")))
 
-WRITE_SUBCOMMANDS = (("hub", ("write",)),)
+WRITE_SUBCOMMANDS = (("hub", ("write", "scratch-clear")),)
+
+ASK_SUBCOMMANDS = (("hub", ("sweep-handoffs",)),)
 
 BUDGET_NOUNS = {"body": "architecture-doc bodies of open features",
                 "plan": "plan files of open features", "brief": "briefs"}
@@ -185,9 +217,14 @@ Row = namedtuple("Row", "code path message")
 
 Slot = namedtuple("Slot", "budget pattern reason")
 
-BudgetItem = namedtuple("BudgetItem", "state label path detail size budget pattern cause")
+BudgetItem = namedtuple("BudgetItem", "state label path detail size budget pattern cause excluded",
+                        defaults=(None,))
+
+StatusMeasure = namedtuple("StatusMeasure", "total entries clause measured")
 
 Entry = namedtuple("Entry", "rel data error text")
+
+Judged = namedtuple("Judged", "rel declarations problems own block_bytes")
 
 AutomodeEntry = namedtuple("AutomodeEntry", "line section text")
 
@@ -198,6 +235,8 @@ AutomodeRefusal = namedtuple("AutomodeRefusal", "reason details after_banner")
 PromoteMapping = namedtuple("PromoteMapping", "tail member item label name")
 
 UsageSession = namedtuple("UsageSession", "sid calls cost cwd first version turns bash subagents")
+
+BacklogRow = namedtuple("BacklogRow", "feature path malformed mark")
 
 
 class FrontmatterError(Exception):
@@ -538,14 +577,49 @@ def _binding_section(text, key):
     return body
 
 
-def _skill_binding_keys(data):
+def _label_problems(labels):
+    if not isinstance(labels, list):
+        return ["labels are not a list"]
+    if not labels:
+        return ["declares no slots"]
+    problems = []
+    seen = {}
+    for label in labels:
+        if (not isinstance(label, str) or not label or label != label.strip()
+                or len(label) > 40 or any(char in ",[]:`—" for char in label)):
+            problems.append(f"label {label!r} cannot be read")
+        elif label.casefold() in seen:
+            problems.append(
+                f"labels {seen[label.casefold()]!r} and {label!r} are equal but for case")
+        else:
+            seen[label.casefold()] = label
+    return problems
+
+
+def _skill_declarations(data):
     if not isinstance(data, dict) or not isinstance(data.get("bindings"), list):
-        return []
-    keys = []
+        return {}, []
+    forms = {}
+    problems = []
     for entry in data["bindings"]:
-        if isinstance(entry, str) and entry not in keys:
-            keys.append(entry)
-    return keys
+        if isinstance(entry, str):
+            key, labels, found = entry, None, []
+        elif isinstance(entry, dict) and len(entry) == 1 and isinstance(next(iter(entry)), str):
+            key, labels = next(iter(entry.items()))
+            found = _label_problems(labels)
+        else:
+            problems.append((None, f"entry {entry!r} is neither a key nor a key with labels"))
+            continue
+        if forms.setdefault(key, labels) != labels:
+            found.append("declared twice in different forms")
+        problems += [(key, message) for message in found]
+    broken = {key for key, _message in problems}
+    return ({key: [] if key in broken else labels for key, labels in forms.items()},
+            list(dict.fromkeys(problems)))
+
+
+def _skill_binding_keys(data):
+    return list(_skill_declarations(data)[0])
 
 
 def _bindings_section_span(lines):
@@ -567,13 +641,14 @@ def _bindings_section_span(lines):
     return None if start is None else (start, len(lines))
 
 
-def _reference_binding_keys(text):
+def _reference_declarations(text):
     lines = text.split("\n")
     span = _bindings_section_span(lines)
     if span is None:
-        return []
+        return {}, []
     start, end = span
-    keys = []
+    forms = {}
+    problems = []
     fence = None
     for line in lines[start + 1:end]:
         if line.startswith(BINDING_PREFIX):
@@ -585,18 +660,70 @@ def _reference_binding_keys(text):
             elif marker.group(1) == fence:
                 fence = None
         elif fence is None:
-            key = BINDING_KEY_LINE.match(line)
-            if key and key.group(1) not in keys:
-                keys.append(key.group(1))
-    return keys
+            bullet = BINDING_KEY_LINE.match(line)
+            bracket = BINDING_BRACKET_LINE.match(line)
+            if bullet:
+                key, labels = bullet.groups()
+                found = []
+                if labels is not None:
+                    labels = labels.split(", ") if labels else []
+                    found = _label_problems(labels)
+            elif bracket:
+                key, labels = bracket.group(1), line
+                found = ["bullet misses the grammar"]
+            else:
+                continue
+            if forms.setdefault(key, labels) != labels:
+                found.append("declared twice in different forms")
+            problems += [(key, message) for message in found]
+    broken = {key for key, _message in problems}
+    return ({key: [] if key in broken else labels for key, labels in forms.items()},
+            list(dict.fromkeys(problems)))
 
 
-def _binding_body(text, key):
-    lines = _binding_section(text, key)
-    if lines is None:
-        return None
-    kept = [index for index, line in enumerate(lines) if line.strip()]
-    return "\n".join(lines[kept[0]:kept[-1] + 1]) if kept else ""
+def _reference_binding_keys(text):
+    return list(_reference_declarations(text)[0])
+
+
+def _problem_text(key, message):
+    return f"{'bindings' if key is None else key}: {message}"
+
+
+def _declared_body(lines, labels, key, rel, known):
+    if labels is None or _none_answer(_section_content(lines)):
+        carried = [line for line in lines
+                   if not (line.startswith("<!-- Interview:") and line.endswith("-->"))]
+        kept = [index for index, line in enumerate(carried) if line.strip()]
+        return "\n".join(carried[kept[0]:kept[-1] + 1]) if kept else ""
+    declared = {label.casefold() for label in labels}
+    templated = {label.casefold() for label in known}
+    body = []
+    live = set()
+    for line in lines:
+        if not line.startswith("- ") or ":" not in line:
+            continue
+        label = line[2:].split(":", 1)[0].casefold()
+        if label in declared:
+            body.append(line)
+            live.add(label)
+        elif label not in templated:
+            body.append(line)
+    body += [f"- Absent: no `{label}` line in `## {key}` of `{rel}`; read `{label}` as absent."
+             for label in labels if label.casefold() not in live]
+    return "\n".join(body)
+
+
+def _label_named(folded, label):
+    needle = label.casefold()
+    if not needle.strip():
+        return False
+    hit = folded.find(needle)
+    while hit != -1:
+        neighbours = folded[max(hit - 1, 0):hit] + folded[hit + len(needle):hit + len(needle) + 1]
+        if not any(char.isalnum() or char in "_-" for char in neighbours):
+            return True
+        hit = folded.find(needle, hit + 1)
+    return False
 
 
 def _render_binding_block(key, source, body):
@@ -675,11 +802,13 @@ def _insert_binding_blocks(text, blocks):
     return "\n".join(lines[:start] + own + ["", joined, ""] + lines[end:])
 
 
+def _bindings_root(root, rel, fallback):
+    return root if fallback is None or (root / rel).is_file() else fallback
+
+
 def _bindings_text(root, key, owner, filler=None, fallback=None):
     rel = f".claude/bindings/{(filler or {}).get(key, owner)}.md"
-    path = root / rel
-    if not path.is_file() and fallback is not None:
-        path = fallback / rel
+    path = _bindings_root(root, rel, fallback) / rel
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
@@ -730,7 +859,9 @@ def _bindings_view(target, rels, texts, composed, fillers, ledger, fallback):
     return view, None
 
 
-def _compose_bindings(target, composed, sources, texts, fillers, beneath, fallback, ledger):
+def _compose_bindings(target, composed, sources, texts, fillers, beneath, fallback, ledger,
+                      effective):
+    known = _template_labels(effective)
     filler_map = {key: value for key, value in beneath.items() if isinstance(value, str)}
     filler_map.update(fillers)
     reading = []
@@ -745,21 +876,27 @@ def _compose_bindings(target, composed, sources, texts, fillers, beneath, fallba
         if text is None:
             return {}, f"{source} cannot be read: discovery could not read it"
         if kind == "skill":
-            keys = _skill_binding_keys(next(
+            declarations, problems = _skill_declarations(next(
                 (data for rel, data in pack.skills.values() if rel == source), None))
         else:
-            keys = _reference_binding_keys(text)
-        if keys:
-            reading.append((destination, text, keys))
+            declarations, problems = _reference_declarations(text)
+        if problems:
+            return {}, f"{source} cannot be composed: {_problem_text(*problems[0])}"
+        if declarations:
+            reading.append((destination, text, declarations))
     rels = {f".claude/bindings/{filler_map[key]}.md"
-            for _destination, _text, keys in reading for key in keys if key in filler_map}
+            for _destination, _text, declarations in reading
+            for key in declarations if key in filler_map}
     view, refusal = _bindings_view(target, rels, texts, composed, fillers, ledger, fallback)
     if refusal is not None:
         return {}, refusal
     result = {}
-    for destination, text, keys in reading:
+    for destination, text, declarations in reading:
         blocks = []
-        for key in keys:
+        for key in declarations:
+            if declarations[key] is not None and known(key) is None:
+                return {}, (f"{_unread_template(effective, key)} cannot be read: "
+                            f"discovery could not read it")
             if key not in filler_map:
                 blocks.append(_render_absent_block(key, "unfilled"))
                 continue
@@ -769,14 +906,15 @@ def _compose_bindings(target, composed, sources, texts, fillers, beneath, fallba
                 blocks.append(_render_absent_block(key, "no-file", filler))
                 continue
             name, bindings = view[rel]
-            body = _binding_body(bindings, key)
-            if body is None:
+            lines = _binding_section(bindings, key)
+            if lines is None:
                 blocks.append(_render_absent_block(key, "no-section", filler))
-            elif any(line.startswith(BINDING_PREFIX) for line in body.split("\n")):
+            elif any(line.startswith(BINDING_PREFIX) for line in lines):
                 return {}, (f"{name} cannot be composed: its ## {key} section holds a line "
                             f"beginning {BINDING_PREFIX}")
             else:
-                blocks.append(_render_binding_block(key, rel, body))
+                blocks.append(_render_binding_block(
+                    key, rel, _declared_body(lines, declarations[key], key, rel, known(key))))
         result[destination] = _insert_binding_blocks(text, blocks)
     return result, None
 
@@ -804,18 +942,26 @@ def _trees_section(root, filler):
     return _binding_section(text, "trees") if text is not None else None
 
 
+def _section_content(lines):
+    stripped = [line.strip() for line in lines]
+    return [line for line in stripped
+            if line and not (line.startswith("<!--") and line.endswith("-->"))]
+
+
+def _none_answer(content):
+    return len(content) == 1 and re.match(
+        r"none(\s|\u2014|$)", content[0].removeprefix("- ").replace("`", "")) is not None
+
+
 def _trees_absent(lines):
     if lines is None:
         return True
-    stripped = [line.strip() for line in lines]
-    content = [line for line in stripped
-               if line and not (line.startswith("<!--") and line.endswith("-->"))]
+    content = _section_content(lines)
     if not content:
         return True
     if any("TODO" in line for line in lines):
         return True
-    return len(content) == 1 and re.match(
-        r"none(\s|\u2014|$)", content[0].removeprefix("- ").replace("`", "")) is not None
+    return _none_answer(content)
 
 
 def _trees_hub(lines):
@@ -944,6 +1090,56 @@ def _declares_automode(pack):
     return automode if isinstance(automode, str) else None
 
 
+def _path_items(pack):
+    paths = _provides(pack).get("paths")
+    return paths if isinstance(paths, list) else []
+
+
+def _path_name(item):
+    if isinstance(item, str):
+        return item
+    name = item.get("name") if isinstance(item, dict) else None
+    return name if isinstance(name, str) else None
+
+
+def _declared_paths(pack):
+    names = [_path_name(item) for item in _path_items(pack)]
+    return [name for name in names if name is not None]
+
+
+def _path_declaration(pack, name):
+    def identifier(value):
+        return isinstance(value, str) and re.fullmatch(PACK_IDENTIFIER, value) is not None
+
+    read = {"stages": [], "preflight-items": None, "depth": None}
+    items = [item for item in _path_items(pack) if _path_name(item) == name]
+    if not items or any(item != items[0] for item in items) or not isinstance(items[0], dict):
+        return read
+    stages = items[0].get("stages")
+    if isinstance(stages, list) and all(
+            isinstance(stage, dict) and identifier(stage.get("name"))
+            and ("skill" not in stage or identifier(stage["skill"])) for stage in stages):
+        read["stages"] = [(stage["name"], stage.get("skill")) for stage in stages]
+    numbers = items[0].get("preflight-items")
+    if (isinstance(numbers, list) and numbers
+            and all(type(item) in (int, float) and item in PATH_PREFLIGHT_ITEMS
+                    for item in numbers)
+            and len({int(item) for item in numbers}) == len(numbers)):
+        read["preflight-items"] = [int(item) for item in numbers]
+    depth = items[0].get("depth")
+    if isinstance(depth, str) and depth:
+        read["depth"] = depth
+    return read
+
+
+def _depth_profiles(packs):
+    core = next((pack for pack in packs if pack.name == "core"), None)
+    text = core.texts.get(f"{core.rel}/skills/review-cycle/SKILL.md") if core else None
+    section = _binding_section(text, "Depth profiles") if text is not None else None
+    rows = [DEPTH_PROFILE_ROW.match(line) for line in section or []]
+    return [row.group(1) for row in rows if row]
+
+
 def check_v13(packs):
     rows = []
     for pack in packs:
@@ -983,6 +1179,25 @@ def check_v13(packs):
                     f"preflight check {check} definition {definition} "
                     f"does not open with {expected}")))
     return _sorted(rows)
+
+
+def check_v28(packs):
+    rows = []
+    for pack in packs:
+        rel = f"{pack.rel}/PACK.md"
+        own = _version_triple(pack.data.get("version"))
+        declared = _declared_bindings(pack)
+        for key, items in _declared_revisits(pack).items():
+            file = declared[key]
+            template = pack.texts.get(f"{pack.rel}/{file}")
+            labels = None if template is None else _slot_labels(template)
+            for slot, version in items:
+                if labels is not None and slot not in labels:
+                    rows.append(Row("V28", rel, f"{key}: revisit slot {slot} is not a slot of {file}"))
+                if own is not None and _version_triple(version) > own:
+                    rows.append(Row("V28", rel, (
+                        f"{key}: revisit {slot} at {version} is after the pack's {pack.data['version']}")))
+    return _sorted(set(rows))
 
 
 def _forbidden_settings(value, dotted):
@@ -1222,9 +1437,20 @@ def check_v21(root, packs, filler=None, fallback=None, texts=None):
     return _sorted(rows)
 
 
-def check_v23(root, ledger, filler=None, fallback=None, texts=None):
+def _skill_text(root, rel, texts):
+    if rel not in texts:
+        try:
+            texts[rel] = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            texts[rel] = exc
+    return texts[rel]
+
+
+def check_v23(root, ledger, filler=None, fallback=None, texts=None, skills=None, packs=()):
     filler_map = {key: value for key, value in (filler or {}).items() if isinstance(value, str)}
     texts = {} if texts is None else texts
+    skills = {} if skills is None else skills
+    known = _template_labels(packs)
     rows = []
     unreadable = set()
     for rel in sorted(ledger):
@@ -1233,29 +1459,28 @@ def check_v23(root, ledger, filler=None, fallback=None, texts=None):
         path = root / rel
         if not path.is_file():
             continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except OSError as exc:
+        text = _skill_text(root, rel, skills)
+        if isinstance(text, OSError):
             rows.append(Row("V23", rel, (
-                f"cannot be read: {exc.strerror}; its composed bindings are not compared")))
+                f"cannot be read: {text.strerror}; its composed bindings are not compared")))
             continue
-        except UnicodeDecodeError:
+        if isinstance(text, UnicodeDecodeError):
             rows.append(Row("V23", rel, (
                 "cannot be read: not UTF-8 text; its composed bindings are not compared")))
             continue
         kind = _composed_kind(rel)
         if kind == "skill":
             try:
-                keys = _skill_binding_keys(parse_frontmatter(text))
+                declarations = _skill_declarations(parse_frontmatter(text))[0]
             except FrontmatterError as exc:
                 rows.append(Row("V23", rel, (
                     f"frontmatter cannot be read: {exc.args[0]}; its composed bindings are "
                     f"not compared")))
                 continue
         elif kind == "reference":
-            keys = _reference_binding_keys(text)
+            declarations = _reference_declarations(text)[0]
         else:
-            keys = []
+            declarations = {}
         blocks, broken = _read_binding_blocks(text)
         fix = ("upgrade" if ledger_hash(text.encode("utf-8")) == ledger[rel]
                else f"upgrade --take-theirs {rel}")
@@ -1265,7 +1490,17 @@ def check_v23(root, ledger, filler=None, fallback=None, texts=None):
                 f"run harness.py {fix}")))
             continue
         diffs = []
-        for key in keys:
+        for key, labels in declarations.items():
+            if labels == []:
+                continue
+            if labels is not None and known(key) is None:
+                template = _unread_template(packs, key)
+                if template not in unreadable:
+                    unreadable.add(template)
+                    rows.append(Row("V23", template, (
+                        "cannot be read: discovery could not read it; composed bindings "
+                        "reading it are not compared")))
+                continue
             if key not in filler_map:
                 expected = _render_absent_block(key, "unfilled")
             else:
@@ -1284,21 +1519,223 @@ def check_v23(root, ledger, filler=None, fallback=None, texts=None):
                 if bindings is None:
                     expected = _render_absent_block(key, "no-file", filler_map[key])
                 else:
-                    body = _binding_body(bindings, key)
-                    if body is None:
+                    lines = _binding_section(bindings, key)
+                    if lines is None:
                         expected = _render_absent_block(key, "no-section", filler_map[key])
                     else:
-                        expected = _render_binding_block(key, brel, body)
+                        expected = _render_binding_block(
+                            key, brel, _declared_body(lines, labels, key, brel, known(key)))
             if key not in blocks:
                 diffs.append(f"{key} not composed")
             elif f"\n{expected}\n" not in f"\n{text}\n":
                 diffs.append(f"{key} changed")
-        diffs += [f"{key} not read" for key in blocks if key not in keys]
+        diffs += [f"{key} not read" for key in blocks if key not in declarations]
         if diffs:
             rows.append(Row("V23", rel, (
                 f"composed bindings differ from the live bindings: {', '.join(diffs)}; "
                 f"run harness.py {fix}")))
     return _sorted(rows)
+
+
+def _own_reference_lines(lines):
+    span = _bindings_section_span(lines)
+    if span is None:
+        return lines
+    start, end = span
+    own = list(lines)
+    fence = None
+    for index in range(start + 1, end):
+        line = lines[index]
+        if line.startswith(BINDING_PREFIX):
+            break
+        marker = CODE_FENCE.match(line)
+        if marker:
+            if fence is None:
+                fence = marker.group(1)
+            elif marker.group(1) == fence:
+                fence = None
+        elif fence is None:
+            bullet = BINDING_KEY_LINE.match(line)
+            if bullet and bullet.group(2) is not None:
+                own[index] = line.replace(f"[{bullet.group(2)}] ", "", 1)
+    return own
+
+
+def _own_skill_lines(lines):
+    closing = _frontmatter_closing(lines)
+    start = next((index for index in range(1, closing) if lines[index].startswith("bindings:")),
+                 None)
+    if start is None:
+        return lines
+    end = start + 1
+    while end < closing and lines[end].startswith((" ", "\t", "- ")):
+        end += 1
+    return lines[:start] + lines[end:]
+
+
+def _judged(rel, kind, text):
+    if _read_binding_blocks(text)[1]:
+        return None
+    lines = text.split("\n")
+    if kind == "skill":
+        try:
+            declarations, problems = _skill_declarations(parse_frontmatter(text))
+        except FrontmatterError:
+            return None
+        lines = _own_skill_lines(lines)
+    else:
+        declarations, problems = _reference_declarations(text)
+        lines = _own_reference_lines(lines)
+    own = []
+    block_bytes = 0
+    inside = False
+    for line in lines:
+        marker = line.startswith(BINDING_PREFIX)
+        if marker or inside:
+            block_bytes += len(line.encode("utf-8")) + 1
+        else:
+            own.append(line)
+        inside = inside != marker
+    return Judged(rel, declarations, problems, "\n".join(own).casefold(), block_bytes)
+
+
+def _composed_files(root, ledger, skill_texts):
+    files = []
+    for rel in sorted(ledger):
+        kind = _composed_kind(rel)
+        if kind is None or not (root / rel).is_file():
+            continue
+        text = _skill_text(root, rel, skill_texts)
+        judged = _judged(rel, kind, text) if isinstance(text, str) else None
+        if judged is not None:
+            files.append(judged)
+    return files
+
+
+def _source_files(packs):
+    files = []
+    for pack in packs:
+        prefix = f"{pack.rel}/skills/"
+        for rel in sorted(pack.texts):
+            kind = (_composed_kind(".claude/skills/" + rel[len(prefix):])
+                    if rel.startswith(prefix) else None)
+            judged = _judged(rel, kind, pack.texts[rel]) if kind is not None else None
+            if judged is not None:
+                files.append(judged)
+    return files
+
+
+def _unique_labels(labels):
+    found = {}
+    for label in labels:
+        found.setdefault(label.casefold(), label)
+    return list(found.values())
+
+
+def _live_labels(root, filler, fallback, texts):
+    filler_map = {key: value for key, value in (filler or {}).items() if isinstance(value, str)}
+
+    def labels(key):
+        if key not in filler_map:
+            return []
+        brel = f".claude/bindings/{filler_map[key]}.md"
+        if brel not in texts:
+            texts[brel] = _guarded_bindings_text(root, key, filler_map[key], filler_map,
+                                                 fallback)
+        bindings = texts[brel]
+        if bindings is UNREADABLE:
+            return None
+        lines = _binding_section(bindings, key) if bindings is not None else None
+        if lines is None or _none_answer(_section_content(lines)):
+            return []
+        return _unique_labels(_slot_labels("\n".join(lines)))
+
+    return labels
+
+
+def _template_labels(packs):
+    union = {}
+    unread = set()
+    for pack in packs:
+        for key, file in _declared_bindings(pack).items():
+            text = pack.texts.get(f"{pack.rel}/{file}")
+            if text is None:
+                unread.add(key)
+            else:
+                union.setdefault(key, []).extend(_slot_labels(text))
+    return lambda key: None if key in unread else _unique_labels(union.get(key, []))
+
+
+def _unread_template(packs, key):
+    for pack in packs:
+        file = _declared_bindings(pack).get(key)
+        if file is not None and f"{pack.rel}/{file}" not in pack.texts:
+            return f"{pack.rel}/{file}"
+    return None
+
+
+def _judged_labels(live, union):
+
+    def labels(key):
+        found, known = live(key), union(key)
+        if found is None or known is None:
+            return None
+        read = {label.casefold() for label in known}
+        return [label for label in found if label.casefold() in read]
+
+    return labels
+
+
+def check_v26(judged, labels):
+    rows = []
+    for file in judged:
+        rows += [Row("V26", file.rel, _problem_text(key, message))
+                 for key, message in file.problems]
+        for key, declared in file.declarations.items():
+            if not declared:
+                continue
+            read = {label.casefold() for label in declared}
+            rows += [Row("V26", file.rel, f"{key}: names slot {label}, not declared")
+                     for label in labels(key) or []
+                     if label.casefold() not in read and _label_named(file.own, label)]
+    return _sorted(rows)
+
+
+def check_v27(judged, labels):
+    rows = []
+    for file in judged:
+        for key, declared in file.declarations.items():
+            if declared and labels(key) is not None:
+                rows += [Row("V27", file.rel, f"{key}: slot {label} declared, never named")
+                         for label in declared if not _label_named(file.own, label)]
+    return _sorted(rows)
+
+
+def _whole_key_slots(judged, labels):
+    entries = []
+    for file in judged:
+        for key, declared in file.declarations.items():
+            live = labels(key) if declared is None else None
+            if live:
+                entries.append((file.rel, key,
+                                [label for label in live if not _label_named(file.own, label)],
+                                len(live)))
+    return entries
+
+
+def _whole_key_counts(entries):
+    return (sum(len(unnamed) for _rel, _key, unnamed, _total in entries),
+            sum(total for _rel, _key, _unnamed, total in entries),
+            len({rel for rel, _key, unnamed, _total in entries if unnamed}))
+
+
+def whole_key_rows(judged, labels):
+    count, _total, files = _whole_key_counts(_whole_key_slots(judged, labels))
+    if not count:
+        return []
+    return [Row("V27", ".claude/skills", (
+        f"{count} whole-key slots never named across {files} files; "
+        f"list: harness.py doctor --slots"))]
 
 
 def check_v15(parent_filler, filler, rel):
@@ -1568,6 +2005,213 @@ def check_v22(packs):
     return _sorted(rows)
 
 
+def check_v29(packs, rel):
+    suppliers = {}
+    for pack in packs:
+        for name in _declared_paths(pack):
+            suppliers.setdefault(name, set()).add(pack.name)
+    rows = [Row("V29", rel, (f"path {name} is supplied by more than one composed pack: "
+                             f"{', '.join(sorted(holders))}"))
+            for name, holders in suppliers.items() if len(holders) > 1]
+    return _sorted(rows)
+
+
+def check_v30(root, packs, filler=None, fallback=None, texts=None):
+    filler = filler or {}
+    texts = {} if texts is None else texts
+    prefix = _backlog_prefix(root, filler, fallback, texts)
+    if prefix is None:
+        return []
+    owner, given = prefix
+    names = {name for pack in packs for name in _declared_paths(pack)}
+    rows = []
+    for file in _backlog_files(owner / given):
+        shown = _backlog_shown(root, owner, file)
+        try:
+            text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            rows.append(Row("V30", shown, "backlog cannot be read"))
+            continue
+        for row in _backlog_rows(text):
+            if row.malformed is not None:
+                rows.append(Row("V30", shown, (
+                    f'feature {row.feature} has a malformed path, "{row.malformed}"; '
+                    "write it as Path: `<path>`.")))
+            elif row.path is not None and row.path not in names:
+                rows.append(Row("V30", shown, (
+                    f"feature {row.feature} names path {row.path}, which no composed pack "
+                    f"supplies; re-add the pack or re-lock the row")))
+            elif row.path is not None and row.path != "development" and row.mark == "lite":
+                rows.append(Row("V30", shown, (
+                    f"feature {row.feature} names path {row.path} with **Lite**, which only "
+                    "development takes; mark the row **Full.** or name development")))
+    return _sorted(rows)
+
+
+def check_v31(composed, packs):
+    skills = {PurePosixPath(entry.rel).parent.name
+              for pack in composed for entry in pack.skill_entries}
+    profiles = _depth_profiles(packs)
+    rows = []
+    for pack in composed:
+        rel = f"{pack.rel}/PACK.md"
+        for name in set(_declared_paths(pack)):
+            items = [item for item in _path_items(pack) if _path_name(item) == name]
+            if any(item != items[0] for item in items):
+                rows.append(Row("V31", rel, (f"path {name} is declared twice in this pack, "
+                                             "in different shapes")))
+                continue
+            declaration = _path_declaration(pack, name)
+            seen = set()
+            for stage, skill in declaration["stages"]:
+                if stage in seen:
+                    rows.append(Row("V31", rel, f"path {name} declares stage {stage} twice"))
+                seen.add(stage)
+                if skill is not None and skill not in skills:
+                    rows.append(Row("V31", rel, (f"path {name} stage {stage} names skill {skill}, "
+                                                 "which no composed pack ships")))
+            depth = declaration["depth"]
+            if depth is not None and not profiles:
+                rows.append(Row("V31", rel, (f"path {name} declares depth {depth}, "
+                                             "but core's ## Depth profiles reads no profile")))
+            elif depth is not None and depth not in profiles:
+                rows.append(Row("V31", rel, (f"path {name} declares depth {depth}, not in core's "
+                                             f"## Depth profiles: {', '.join(profiles)}")))
+    return _sorted(set(rows))
+
+
+def _backlog_prefix(root, filler, fallback, texts):
+    rel = f".claude/bindings/{filler.get('process-docs', 'core')}.md"
+    if rel not in texts:
+        texts[rel] = _guarded_bindings_text(root, "process-docs", "core", filler, fallback)
+    text = texts[rel]
+    if text is UNREADABLE or text is None:
+        return None
+    body = _binding_section(text, "process-docs")
+    if body is None or _design_docs_reading(body) is not None:
+        return None
+    span = SLOT_SPAN.search(next(line for line in body if line.startswith("- Design docs:")))
+    if span is None:
+        return None
+    given = span.group(1).replace("\\", "/").split("<", 1)[0].strip()
+    given = given[:given.rfind("/") + 1]
+    if set(given.split("/")) <= {"", "."} or _outside_root(given) is not None:
+        return None
+    try:
+        owner = _bindings_root(root, rel, fallback)
+        if _crossing(owner, given + "backlog.md") is not None or not (owner / given).is_dir():
+            return None
+    except (OSError, ValueError):
+        return None
+    return owner, given
+
+
+def _read_as_link(path):
+    return os.path.islink(path) or _reparse(path)
+
+
+def _backlog_files(top):
+    for dirpath, dirnames, filenames in os.walk(top):
+        dirnames[:] = [name for name in dirnames
+                       if not _read_as_link(os.path.join(dirpath, name))]
+        path = Path(dirpath, "backlog.md")
+        if "backlog.md" in filenames and not _read_as_link(path):
+            yield path
+
+
+def _backlog_shown(root, owner, file):
+    if owner == root:
+        return _rel(root, file)
+    return _recorded_path(file, Path(root).resolve()) or file.as_posix()
+
+
+def _backlog_cells(line):
+    body = line.strip()[1:]
+    return (body[:-1] if body.endswith("|") else body).split("|")
+
+
+def _backlog_header(line, following):
+    names = [cell.strip().casefold() for cell in _backlog_cells(line)]
+    if "feature" not in names or "scope" not in names or not BACKLOG_TABLE_LINE.match(following):
+        return None
+    if not all(BACKLOG_ALIGNMENT.fullmatch(cell.strip()) for cell in _backlog_cells(following)):
+        return None
+    return names.index("feature"), names.index("scope"), len(names)
+
+
+def _backlog_mark(scope):
+    if scope.endswith("**Full.**"):
+        return scope[:-len("**Full.**")], "full"
+    at = scope.find("**Lite** (")
+    while at != -1:
+        if scope.count("`", 0, at) % 2 == 0:
+            return scope[:at], "lite"
+        at = scope.find("**Lite** (", at + 1)
+    return scope, None
+
+
+def _backlog_path(read):
+    text = read.rstrip()
+    start = 0
+    for boundary in BACKLOG_BOUNDARY.finditer(text):
+        if text.count("`", 0, boundary.start()) % 2 == 0:
+            start = boundary.end()
+    sentence = text[start:].strip()
+    if not sentence.startswith("Path:"):
+        return None, None
+    named = BACKLOG_PATH.fullmatch(sentence)
+    return (named.group(1), None) if named else (None, sentence)
+
+
+def _backlog_row(cells, header):
+    feature_at, scope_at, width = header
+    extra = max(0, len(cells) - width)
+    if feature_at > scope_at:
+        feature_at += extra
+    if max(feature_at, scope_at) >= len(cells):
+        return None
+    feature = cells[feature_at].strip().strip("`")
+    if not feature:
+        return None
+    read, mark = _backlog_mark("|".join(cells[scope_at:scope_at + extra + 1]).strip())
+    path, malformed = _backlog_path(read)
+    return BacklogRow(feature, path, malformed, mark)
+
+
+def _backlog_rows(text):
+    lines = text.removeprefix("﻿").replace("\r\n", "\n").split("\n")
+    rows = []
+    fence = None
+    header = None
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
+        if fence is not None:
+            closing = line.strip()
+            if len(closing) >= len(fence) and not closing.strip(fence[0]):
+                fence = None
+            continue
+        opening = BACKLOG_FENCE.match(line)
+        if opening is not None:
+            fence = opening.group(1)
+            header = None
+            continue
+        if not BACKLOG_TABLE_LINE.match(line):
+            header = None
+            continue
+        found = _backlog_header(line, lines[index]) if index < len(lines) else None
+        if found is not None:
+            header = found
+            index += 1
+            continue
+        if header is not None:
+            row = _backlog_row(_backlog_cells(line), header)
+            if row is not None:
+                rows.append(row)
+    return rows
+
+
 def check_v1_v2(packs, presets):
     known = {pack.name: pack for pack in packs}
     usable = [(rel, data) for rel, data, error in presets
@@ -1774,6 +2418,8 @@ def _v25_python(data):
 
 V25_READERS = {".py": _v25_python}
 
+V25_MEMO = {}
+
 
 def check_v25(root):
     rows = []
@@ -1794,7 +2440,11 @@ def check_v25(root):
                 rows.append(Row("V25", rel, f"no comment reader for {suffix or '(no suffix)'}"))
                 continue
             try:
-                pairs = reader(path.read_bytes())
+                data = path.read_bytes()
+                key = (reader, hashlib.sha256(data).digest())
+                if key not in V25_MEMO:
+                    V25_MEMO[key] = tuple(reader(data))
+                pairs = V25_MEMO[key]
             except (OSError, SyntaxError, ValueError, tokenize.TokenError):
                 rows.append(Row("V25", rel, "cannot be read as Python"))
                 continue
@@ -1859,11 +2509,13 @@ def _validate_project(root, manifest, discovered=None):
     failures += check_v3(composed)
     failures += check_v4(composed)
     binding_texts = {}
+    skill_texts = {}
     failures += check_v5(root, composed, filler=effective_filler, fallback=parent_root,
                          texts=binding_texts)
     failures += check_v20(root, composed, filler=effective_filler, fallback=parent_root,
                           texts=binding_texts)
     failures += check_v13(composed)
+    failures += check_v28(composed)
     failures += check_v14(composed)
     failures += check_v24(composed)
     failures += check_v17(composed)
@@ -1877,9 +2529,19 @@ def _validate_project(root, manifest, discovered=None):
                           texts=binding_texts)
     files = fields.get("files")
     warnings += check_v23(root, files if isinstance(files, dict) else {},
-                          filler=effective_filler, fallback=parent_root, texts=binding_texts)
+                          filler=effective_filler, fallback=parent_root, texts=binding_texts,
+                          skills=skill_texts, packs=composed)
+    judged = _composed_files(root, files if isinstance(files, dict) else {}, skill_texts)
+    live = _live_labels(root, effective_filler, parent_root, binding_texts)
+    labels = _judged_labels(live, _template_labels(composed))
+    failures += check_v26(judged, labels)
+    warnings += check_v27(judged, labels)
     failures += check_v12(composed)
     failures += check_v22(composed)
+    failures += check_v29(composed, MANIFEST_REL)
+    failures += check_v30(root, composed, filler=effective_filler, fallback=parent_root,
+                          texts=binding_texts)
+    failures += check_v31(composed, packs)
     failures += check_v1_v2_manifest(packs, dict(manifest, packs=effective), MANIFEST_REL)
     failures += check_v10(root, named)
     failures += check_v15(parent_filler, filler, MANIFEST_REL)
@@ -1921,6 +2583,7 @@ def validate_report(root):
     failures += check_v5(root, packs, texts=binding_texts)
     failures += check_v20(root, packs, texts=binding_texts)
     failures += check_v13(packs)
+    failures += check_v28(packs)
     failures += check_v14(packs)
     failures += check_v24(packs)
     failures += check_v17(packs)
@@ -1936,6 +2599,10 @@ def validate_report(root):
     failures += check_v1_v2(packs, presets)
     failures += check_v11(root, packs=packs)
     failures += check_v25(root)
+    judged = _source_files(packs)
+    labels = _template_labels(packs)
+    failures += check_v26(judged, labels)
+    warnings += check_v27(judged, labels)
     if not has_manifest:
         return failures, warnings, []
     project_failures, project_warnings, project_banners = _validate_project(
@@ -2064,6 +2731,34 @@ def _declared_bindings(pack):
         if isinstance(key, str) and key not in declared:
             declared[key] = _string(binding.get("file"))
     return declared
+
+
+def _version_triple(text):
+    if isinstance(text, str) and re.fullmatch(r"\d+\.\d+\.\d+", text):
+        return tuple(int(part) for part in text.split("."))
+    return None
+
+
+def _revisit_item(item):
+    return (isinstance(item, dict) and set(item) == {"slot", "version"}
+            and isinstance(item["slot"], str) and item["slot"] != ""
+            and _version_triple(item["version"]) is not None)
+
+
+def _declared_revisits(pack):
+    revisits = {}
+    seen = set()
+    for binding in pack.data.get("bindings") or []:
+        if not isinstance(binding, dict):
+            continue
+        key = binding.get("key")
+        if not isinstance(key, str) or key in seen:
+            continue
+        seen.add(key)
+        items = binding.get("revisit")
+        if isinstance(items, list) and all(_revisit_item(item) for item in items):
+            revisits[key] = [(item["slot"], item["version"]) for item in items]
+    return revisits
 
 
 def resolve_fillers(composed):
@@ -2222,6 +2917,11 @@ def write_rules(base):
             for script, subcommands in WRITE_SUBCOMMANDS for subcommand in subcommands]
 
 
+def ask_rules(base):
+    return [f"Bash(py {_script_path(base, script)} {subcommand}:*)"
+            for script, subcommands in ASK_SUBCOMMANDS for subcommand in subcommands]
+
+
 def generated_values(target, recorded, fillers):
     directories, unreadable = [], None
     rel = f".claude/bindings/{fillers.get('trees', 'core')}.md"
@@ -2243,6 +2943,7 @@ def generated_values(target, recorded, fillers):
     return {"paths": {script: _script_path(recorded, script)
                       for script, _subcommands in READ_SUBCOMMANDS},
             "rules": read_rules(recorded) + write_rules(recorded),
+            "ask_rules": ask_rules(recorded),
             "directories": directories,
             "unreadable": unreadable}
 
@@ -2331,6 +3032,10 @@ def _write(path, data):
     path.write_bytes(data)
 
 
+def _unlink(path):
+    os.unlink(path)
+
+
 def _write_whole(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
@@ -2409,8 +3114,13 @@ def adopt_plan(target, sources, texts, interior):
     return skipped, (rewritten, "rewritten between the existing markers"), None
 
 
-def write_project(target, base, plan):
+def write_project(target, base, plan, removals=()):
     sources, texts, given = plan["sources"], plan["texts"], plan.get("data", {})
+    for rel in sorted(removals):
+        try:
+            _unlink(target / rel)
+        except OSError as exc:
+            return 0, f"{exc.strerror} removing {rel}"
     ledger = {}
     for destination in sorted(set(sources) | set(texts) | set(given)):
         try:
@@ -2502,6 +3212,17 @@ def _parent_bindings(parent, document=None):
     return {}, parent
 
 
+def _effective_packs(discovered, packs, parent_root):
+    named = {}
+    if parent_root is not None:
+        _parent_rel, document, _error = load_manifest(parent_root)
+        if isinstance(document, dict) and isinstance(document.get("packs"), dict):
+            named = document["packs"]
+    held = {pack.name for pack in packs}
+    return [*packs, *[pack for pack in discovered
+                      if pack.name not in held and pack.name in named]]
+
+
 def compose_plan(target, base, discovered, requested, preset, parent=None, delta=None,
                  written=None, parent_root=None, ledger=None):
     composed, refusal = resolve_composition(discovered, requested, preset)
@@ -2581,7 +3302,7 @@ def compose_plan(target, base, discovered, requested, preset, parent=None, delta
         items = [(".claude/settings.json", document)]
         if exclusions:
             items.append(("ancestor exclusions", {"claudeMdExcludes": exclusions}))
-        fragment = {"allow": generated["rules"]}
+        fragment = {"allow": generated["rules"], "ask": generated["ask_rules"]}
         if generated["directories"]:
             fragment["additionalDirectories"] = generated["directories"]
         items.append(("generated values", {"permissions": fragment}))
@@ -2619,7 +3340,11 @@ def compose_plan(target, base, discovered, requested, preset, parent=None, delta
         if filling:
             to_fill.append((pack.name, filling))
     blocks, refusal = _compose_bindings(target, composed, sources, texts, fillers, beneath,
-                                        fallback, None if written is None else (ledger or {}))
+                                        fallback, None if written is None else (ledger or {}),
+                                        _effective_packs(
+                                            discovered,
+                                            effective if effective is not None else composed,
+                                            parent_root))
     if refusal is not None:
         return Composition(refusal=refusal)
     for destination, text in blocks.items():
@@ -2663,10 +3388,14 @@ def generated_notes(generated, has_settings_text):
                   + "allow rules for " + ", ".join(
                       f"py {generated['paths'][script]} "
                       f"({', '.join(subcommands + dict(WRITE_SUBCOMMANDS).get(script, ()))})"
-                      for script, subcommands in READ_SUBCOMMANDS))]
+                      for script, subcommands in READ_SUBCOMMANDS)
+                 + "; ask rules for " + ", ".join(
+                     f"py {generated['paths'][script]} ({', '.join(subcommands)})"
+                     for script, subcommands in ASK_SUBCOMMANDS))]
     else:
         notes = ["generated values not written: .claude/settings.json already present; "
-                 f"add {', '.join(generated['rules'])} to its permissions"
+                 f"add {', '.join(generated['rules'])} to its permissions.allow and "
+                 f"{', '.join(generated['ask_rules'])} to its permissions.ask, not its allow list"
                  + (f", and additionalDirectories {dirs}" if dirs else "")]
     unreadable = generated["unreadable"]
     if unreadable is not None and unreadable["slots"] is not None:
@@ -2921,7 +3650,10 @@ def add(name, root):
         beneath, fallback = _parent_bindings((root / pointer).resolve())
     own = {rel: digest for rel, digest in ledger.items() if rel != bindings_rel}
     blocks, refusal = _compose_bindings(root, [pack], delta, {bindings_rel: text}, filler,
-                                        beneath, fallback, own)
+                                        beneath, fallback, own,
+                                        _effective_packs(
+                                            packs, [*existing, pack],
+                                            (root / pointer).resolve() if pointer else None))
     if refusal is not None:
         return _refuse(refusal, verb="add")
     adopted = {}
@@ -3069,12 +3801,13 @@ class Project:
     delta: bool
 
 
-def load_project(root):
-    if not (root / MANIFEST_REL).is_file():
-        return None, [Row("MANIFEST", MANIFEST_REL, "no manifest at the project root")]
-    _rel, manifest, error = load_manifest(root)
-    if error is not None:
-        return None, [Row("SCHEMA", MANIFEST_REL, error)]
+def load_project(root, manifest=None):
+    if manifest is None:
+        if not (root / MANIFEST_REL).is_file():
+            return None, [Row("MANIFEST", MANIFEST_REL, "no manifest at the project root")]
+        _rel, manifest, error = load_manifest(root)
+        if error is not None:
+            return None, [Row("SCHEMA", MANIFEST_REL, error)]
     if not isinstance(manifest, dict):
         return None, [Row("SCHEMA", MANIFEST_REL, "the document is not an object")]
     written = manifest.get("base")
@@ -3196,6 +3929,28 @@ def behind(named, packs):
     return _sorted(rows)
 
 
+def codex_page_rows(root, project):
+    if not (root / CODEX_PAGES).is_dir():
+        return []
+    rows = []
+    for pack in project.packs:
+        rel = f"{CODEX_PAGES}/{pack.name}.md"
+        version = pack.data.get("version")
+        if not isinstance(version, str) or not (root / rel).is_file():
+            continue
+        try:
+            text = (root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            rows.append(Row("CODEX", rel, f"NOT CHECKED - cannot read the page: {exc}"))
+            continue
+        stated = next((match.group(2) for match in CODEX_PAGE_VERSION.finditer(text)
+                       if match.group(1) == pack.rel), None)
+        if stated is not None and stated != version:
+            rows.append(Row("CODEX", rel, f"states {pack.name} at {stated}, {pack.rel}/PACK.md "
+                                          f"has {version}; due a product-docs reconcile"))
+    return _sorted(rows)
+
+
 def user_shadows(ledger):
     home = Path.home()
     skills = set()
@@ -3286,6 +4041,10 @@ def doctor_rulings(root):
     return rulings
 
 
+def _unbound_reason(subject, shown):
+    return f"{subject} reads {shown}"
+
+
 def _slot_value(root, project, key, owner, label, missing=None, subject="the value"):
     try:
         text = _bindings_text(root, key, owner, project.effective_filler, project.parent_root)
@@ -3303,14 +4062,28 @@ def _slot_value(root, project, key, owner, label, missing=None, subject="the val
     value = line[len(prefix):].strip()
     for word, shown in zip(UNBOUND_VALUES, ("TODO", "none")):
         if value.casefold().startswith(word):
-            return None, f"{subject} reads {shown}"
+            return None, _unbound_reason(subject, shown)
     return value, None
+
+
+def _outside_root(given):
+    if (PurePath(given).is_absolute() or PurePath(given).drive
+            or given.startswith(("/", "\\"))):
+        return "is not relative to the root"
+    if ".." in re.split(r"[/\\]", given):
+        return "leaves the root"
+    return None
 
 
 def budget_slot(root, project, key, label, kind):
     value, reason = _slot_value(root, project, key, "core", label)
     if reason is not None:
         return Slot(None, None, reason)
+    if kind == "entry":
+        figure = SLOT_BYTES.search(value)
+        if figure is None:
+            return Slot(None, None, "no bytes figure")
+        return Slot(int(figure.group(1)), None, None)
     figure = SLOT_KB.search(value)
     if figure is None:
         return Slot(None, None, "no KB figure")
@@ -3326,11 +4099,9 @@ def budget_slot(root, project, key, label, kind):
             return Slot(None, None, f"the path pattern reads {shown}")
     if not pattern:
         return Slot(None, None, "the path pattern is empty")
-    if (PurePath(pattern).is_absolute() or PurePath(pattern).drive
-            or pattern.startswith(("/", "\\"))):
-        return Slot(None, None, "the path pattern is not relative to the root")
-    if ".." in re.split(r"[/\\]", pattern):
-        return Slot(None, None, "the path pattern leaves the root")
+    outside = _outside_root(pattern)
+    if outside is not None:
+        return Slot(None, None, f"the path pattern {outside}")
     return Slot(budget, pattern, None)
 
 
@@ -3358,40 +4129,100 @@ def body_bytes(path):
     return kept
 
 
+def status_read(root, project, memory_root):
+    path = memory_root / "memory/STATUS.md"
+    if not path.is_file():
+        return None, "no memory/STATUS.md"
+    try:
+        data = path.read_bytes()
+    except OSError as error:
+        return None, f"cannot read: {error}"
+    main, why = _vc_main_branch(root, project)
+    return status_measure(data, main, why), None
+
+
+def status_measure(data, main, why=None):
+    total = len(data)
+    lines = data.splitlines(keepends=True)
+    start = next((index for index, line in enumerate(lines)
+                  if line.rstrip(b"\r\n") == b"## Current"), None)
+    if start is None:
+        return StatusMeasure(total, [], f"{total} total, nothing excluded: no ## Current", total)
+    if main is None:
+        return StatusMeasure(total, [],
+                             f"{total} total, nothing excluded: no main-branch name ({why})",
+                             total)
+    end = next((index for index in range(start + 1, len(lines))
+                if lines[index].startswith(b"## ")), len(lines))
+    decoded = [line.rstrip(b"\r\n").decode("utf-8", errors="replace") for line in lines]
+    entries = []
+    index = start + 1
+    while index < end:
+        match = STATUS_ENTRY.match(decoded[index])
+        stop = index + 1
+        if match is not None:
+            stop = _entry_end(decoded, index, end)
+            if match.group(1) != main:
+                entries.append((match.group(1), sum(len(line) for line in lines[index:stop])))
+        index = stop
+    if not entries:
+        return StatusMeasure(total, [],
+                             f"{total} total, nothing excluded: no branch entries in ## Current",
+                             total)
+    keys = ", ".join(key for key, _size in entries)
+    excluded = sum(size for _key, size in entries)
+    return StatusMeasure(total, entries,
+                         f"{total} total, less {excluded} in {len(entries)} branch entries: {keys}",
+                         total - excluded)
+
+
 def budget_items(root, project, memory_root, feature, kinds):
     items = []
+    status = None
     for key, label, kind in BUDGET_SLOTS:
         if kind not in kinds:
             continue
         slot = budget_slot(root, project, key, label, kind)
         if slot.reason is not None:
+            if kind == "entry" and slot.reason == _unbound_reason("the value", "none"):
+                continue
             items.append(BudgetItem("NOT CHECKED", label, ".claude/bindings", slot.reason,
                                     None, None, None, "unfilled"))
             continue
-        if kind == "status":
-            path = memory_root / "memory/STATUS.md"
-            if not path.is_file():
-                items.append(BudgetItem("NOT CHECKED", label, "memory/STATUS.md",
-                                        "no memory/STATUS.md", None, slot.budget, None,
-                                        "unreadable"))
-                continue
-            pattern = None
-            files = [("memory/STATUS.md", path)]
-        else:
-            pattern = slot.pattern.replace("<feature>", feature)
-            try:
-                files = sorted(((_rel(root, path), path) for path in root.glob(pattern)
-                                if path.is_file()), key=lambda entry: entry[0])
-            except (ValueError, NotImplementedError, OSError) as error:
-                items.append(BudgetItem("NOT CHECKED", label, pattern,
-                                        f"the path pattern is not a valid glob: {error}", None,
-                                        slot.budget, pattern, "unreadable"))
-                continue
-            if not files:
-                items.append(BudgetItem("NOT CHECKED", label, pattern,
-                                        f"no file matches {pattern}", None, slot.budget, pattern,
-                                        "no match"))
-                continue
+        if kind in ("status", "entry"):
+            if status is None:
+                status = status_read(root, project, memory_root)
+            measure, problem = status
+            if problem is not None:
+                items.append(BudgetItem("NOT CHECKED", label, "memory/STATUS.md", problem, None,
+                                        slot.budget, None, "unreadable"))
+            elif kind == "status":
+                size = measure.measured
+                items.append(BudgetItem("FAIL" if size > slot.budget else "PASS", label,
+                                        "memory/STATUS.md",
+                                        f"{size} of {slot.budget} bytes; {measure.clause}", size,
+                                        slot.budget, None, None, measure.clause))
+            else:
+                for name, size in measure.entries:
+                    items.append(BudgetItem("FAIL" if size > slot.budget else "PASS", label,
+                                            "memory/STATUS.md",
+                                            f"branch entry {name}, {size} of {slot.budget} bytes",
+                                            size, slot.budget, None, None))
+            continue
+        pattern = slot.pattern.replace("<feature>", feature)
+        try:
+            files = sorted(((_rel(root, path), path) for path in root.glob(pattern)
+                            if path.is_file()), key=lambda entry: entry[0])
+        except (ValueError, NotImplementedError, OSError) as error:
+            items.append(BudgetItem("NOT CHECKED", label, pattern,
+                                    f"the path pattern is not a valid glob: {error}", None,
+                                    slot.budget, pattern, "unreadable"))
+            continue
+        if not files:
+            items.append(BudgetItem("NOT CHECKED", label, pattern,
+                                    f"no file matches {pattern}", None, slot.budget, pattern,
+                                    "no match"))
+            continue
         for rel, path in files:
             try:
                 size = body_bytes(path) if kind == "body" else path.stat().st_size
@@ -3424,7 +4255,7 @@ def feature_open(root, body_pattern, feature):
 
 
 def budget_rows(root, project):
-    items = budget_items(root, project, root, "*", ("status", "body", "plan", "brief"))
+    items = budget_items(root, project, root, "*", ("status", "body", "plan", "brief", "entry"))
     rows = []
     memo = {}
     body_slot = next(slot for slot in BUDGET_SLOTS if slot[2] == "body")
@@ -3447,7 +4278,10 @@ def budget_rows(root, project):
             item = over[0]
             rows.append(Row("BUDGET", item.path,
                             f"{item.size} bytes, over the {item.budget // 1024} KB budget "
-                            f"({item.budget} bytes)"))
+                            f"({item.budget} bytes); {item.excluded}"))
+            continue
+        if kind == "entry":
+            rows.extend(Row("BUDGET", item.path, item.detail) for item in over)
             continue
         largest = max(over, key=lambda item: item.size)
         rows.append(Row("BUDGET", largest.pattern,
@@ -3461,38 +4295,54 @@ def budget_rows(root, project):
     return rows
 
 
-def slot_rows(root, project):
+def slot_rows(root, project, texts=None):
+    texts = {} if texts is None else texts
     fillers = {pack.name: pack for pack in project.composed}
     missing = {}
+    unfilled = {}
+    seen = set()
     for pack in project.composed:
         for binding in pack.data.get("bindings") or []:
-            if not isinstance(binding, dict) or binding.get("required") is not True:
+            if not isinstance(binding, dict):
                 continue
             key = binding.get("key")
             if not isinstance(key, str):
+                continue
+            required = binding.get("required") is True
+            if not required and key in seen:
                 continue
             filling = fillers.get(project.effective_filler.get(key, pack.name))
             declared = _declared_bindings(filling).get(key) if filling is not None else None
             template = filling.texts.get(f"{filling.rel}/{declared}") if declared else None
             if template is None:
                 continue
-            try:
-                text = _bindings_text(root, key, pack.name, project.effective_filler,
-                                      project.parent_root)
-            except (OSError, UnicodeDecodeError):
-                continue
-            body = _binding_section(text, key) if text is not None else None
+            rel = f".claude/bindings/{project.effective_filler.get(key, pack.name)}.md"
+            if rel not in texts:
+                texts[rel] = _guarded_bindings_text(root, key, pack.name,
+                                                    project.effective_filler,
+                                                    project.parent_root)
+            text = texts[rel]
+            body = None if text is None or text is UNREADABLE else _binding_section(text, key)
             if body is None:
                 continue
-            labels = _missing_slots(body, template)
-            if labels:
-                missing.setdefault(f".claude/bindings/{filling.name}.md", []).append(
-                    (key, labels))
+            if required:
+                labels = _missing_slots(body, template)
+                if labels:
+                    missing.setdefault(rel, []).append((key, labels))
+            if key not in seen:
+                seen.add(key)
+                labels = _unfilled_slots(body, template)
+                if labels:
+                    unfilled.setdefault(rel, []).append((key, labels))
     rows = []
     for rel, fields in missing.items():
         rows.append(Row("SLOTS", rel, "; ".join(f"{key}: {', '.join(labels)}"
                                                 for key, labels in fields)
                         + ": template slots this filled section has no line for"))
+    for rel, fields in unfilled.items():
+        rows.append(Row("UNFILLED", rel, "; ".join(f"{key}: {', '.join(labels)}"
+                                                   for key, labels in fields)
+                        + ": slot lines this partly answered section leaves unfilled"))
     return rows
 
 
@@ -3578,6 +4428,94 @@ def scratch_rows(root, project):
     return rows
 
 
+def _stage_text(text):
+    return "".join(char if char.isprintable() else "?" for char in " ".join(str(text).split()))
+
+
+def _stage_file(project):
+    rel = "memory/STATUS.md"
+    filler = project.manifest.get("bindings")
+    try:
+        lines = _trees_section(project.root, filler)
+    except (OSError, UnicodeDecodeError):
+        return None, rel, "the trees binding cannot be read"
+    file = project.root / rel
+    if not _trees_absent(lines):
+        hub = _trees_hub_path(project.root, filler)
+        if hub is None:
+            return None, rel, "the trees binding's Hub line names no main checkout"
+        file = project.root / hub / rel
+    if not file.is_file():
+        return None, None, None
+    cell = rel if file.resolve() == (project.root / rel).resolve() else file.as_posix()
+    try:
+        return file.read_text(encoding="utf-8"), cell, None
+    except (OSError, UnicodeDecodeError) as error:
+        return None, cell, f"the file cannot be read ({type(error).__name__})"
+
+
+def stage_rows(project):
+    def stage_row(cell, message):
+        return Row("STAGE", _stage_text(cell), _stage_text(message))
+
+    def outcome(branch, head):
+        fields = [field.strip() for field in head.split(";")]
+        paths = [field.removeprefix("path ") for field in fields if field.startswith("path ")]
+        stages = [field.removeprefix("stage ") for field in fields if field.startswith("stage ")]
+        if not paths:
+            return None
+        if len(paths) > 1:
+            return f"{branch} repeats the path field; stage not checked"
+        path = paths[0]
+        if path == "none":
+            return None
+        holders = [pack for pack in project.composed if path in _declared_paths(pack)]
+        if not holders:
+            return (f"{branch} names path {path}, which no composed pack supplies; "
+                    f"compose its pack or correct the line")
+        if len(holders) > 1:
+            shown = ", ".join(sorted(pack.name for pack in holders))
+            return (f"{branch} names path {path}, which more than one composed pack supplies: "
+                    f"{shown}; stage not checked")
+        names = [name for name, _skill in _path_declaration(holders[0], path)["stages"]]
+        if not names or not stages:
+            return None
+        if len(stages) > 1:
+            return f"{branch} repeats the stage field; stage not checked"
+        if stages[0] in names:
+            return None
+        return (f"{branch} names stage {stages[0]}, which path {path} does not declare "
+                f"(declared: {', '.join(names)})")
+
+    staged = None
+    try:
+        declared = [(pack, name) for pack in project.composed for name in _declared_paths(pack)]
+        if not declared:
+            return []
+        staged = any(_path_declaration(pack, name)["stages"] for pack, name in declared)
+        text, cell, reason = _stage_file(project)
+        if reason is not None:
+            return [stage_row(cell, f"no stage checked: {reason}")] if staged else []
+        if text is None:
+            return []
+        rows = []
+        inside = False
+        for line in text.split("\n"):
+            if line.startswith("## "):
+                inside = line.rstrip() == "## Current"
+                continue
+            match = STAGE_HEAD.fullmatch(line) if inside else None
+            message = match and outcome(match.group(1), match.group(2).split(" - ", 1)[0])
+            if message:
+                rows.append(stage_row(cell, message))
+        return rows
+    except Exception as error:
+        if staged is False:
+            return []
+        return [stage_row("memory/STATUS.md",
+                          f"no stage checked: {type(error).__name__}: {error}")]
+
+
 def _doctor_banner(manifest):
     fields = manifest if isinstance(manifest, dict) else {}
     base = fields.get("base")
@@ -3594,6 +4532,7 @@ def doctor_report(root, memo=None):
     if project is None:
         return rows, [], banner
     binding_texts = {}
+    skill_texts = {}
     failures = check_v5(root, project.composed, filler=project.effective_filler,
                         fallback=project.parent_root, texts=binding_texts)
     failures += check_v20(root, project.composed, filler=project.effective_filler,
@@ -3604,11 +4543,19 @@ def doctor_report(root, memo=None):
     warnings += ledger_drift(root, project.ledger, project.classified)
     warnings += local_items(root, project.ledger)
     warnings += behind(project.named, project.packs)
+    warnings += codex_page_rows(root, project)
     warnings += check_v9(project.composed)
     warnings += check_v21(root, project.composed, filler=project.effective_filler,
                           fallback=project.parent_root, texts=binding_texts)
     warnings += check_v23(root, project.ledger, filler=project.effective_filler,
-                          fallback=project.parent_root, texts=binding_texts)
+                          fallback=project.parent_root, texts=binding_texts, skills=skill_texts,
+                          packs=project.composed)
+    judged = _composed_files(root, project.ledger, skill_texts)
+    live = _live_labels(root, project.effective_filler, project.parent_root, binding_texts)
+    labels = _judged_labels(live, _template_labels(project.composed))
+    failures += check_v26(judged, labels)
+    warnings += check_v27(judged, labels)
+    warnings += whole_key_rows(judged, live)
     warnings += user_shadows(project.ledger)
     warnings += automode_rows(project, memo)
     warnings += status_lines(root, project)
@@ -3618,14 +4565,129 @@ def doctor_report(root, memo=None):
         if rulings.get((code, rel), -1) < count:
             warnings += rows
     warnings += budget_rows(root, project)
-    warnings += slot_rows(root, project)
+    warnings += slot_rows(root, project, binding_texts)
     warnings += scratch_rows(root, project)
+    warnings += stage_rows(project)
     return failures, warnings, banner
 
 
 def doctor(root):
     failures, warnings, banner = doctor_report(root)
     return print_report([banner], failures, warnings, "doctor")
+
+
+def doctor_slots(root):
+    _rel, document, _error = load_manifest(root)
+    project, rows = load_project(root)
+    if project is None:
+        return print_report([_doctor_banner(document)], rows, [], "doctor")
+    judged = _composed_files(root, project.ledger, {})
+    labels = _live_labels(root, project.effective_filler, project.parent_root, {})
+    entries = _whole_key_slots(judged, labels)
+    for rel, key, unnamed, _total in entries:
+        if unnamed:
+            print(f"{rel}  {key}: {', '.join(unnamed)}")
+    count, total, files = _whole_key_counts(entries)
+    print(f"whole-key slots never named: {count} of {total} across {files} files")
+    print(f"composed block bytes: {sum(file.block_bytes for file in judged)} "
+          f"across {len(judged)} files")
+    return 0
+
+
+def _path_lines(path, source, items=None, depth=None, stages=(), skills=()):
+    numbers = "1, 2, 3, 4, 5, 6 (default)"
+    if items is not None:
+        numbers = f"{', '.join(str(number) for number in items)} (declared)"
+    return [f"path: {_stage_text(path)}",
+            f"source: {_stage_text(source)}",
+            f"items: {numbers}",
+            "depth: full (default)" if depth is None else f"depth: {depth} (declared)",
+            *(f"stage: {stage} {skill or '-'}" for stage, skill in stages),
+            f"skills: {', '.join(skills) or '-'}"]
+
+
+def _path_skills(composed):
+    return sorted({skill for pack in composed for name in _declared_paths(pack)
+                   for _stage, skill in _path_declaration(pack, name)["stages"]
+                   if skill is not None})
+
+
+def _path_row(project, feature):
+    prefix = _backlog_prefix(project.root, project.effective_filler, project.parent_root, {})
+    if prefix is None:
+        return None, None
+    owner, given = prefix
+    rows = []
+    lost = []
+    for file in _backlog_files(owner / given):
+        try:
+            text = file.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            lost.append(_backlog_shown(project.root, owner, file))
+            continue
+        rows += [row for row in _backlog_rows(text) if row.feature == feature]
+    malformed = [row.malformed for row in rows if row.malformed is not None]
+    if malformed:
+        return None, f'feature {feature} has a malformed path, "{min(malformed)}"'
+    paths = {row.path for row in rows}
+    if len(paths) > 1:
+        shown = sorted("none" if path is None else path for path in paths)
+        return None, f"feature {feature} has rows that disagree: {', '.join(shown)}"
+    if rows:
+        return rows[0].path, None
+    if lost:
+        return None, f"backlog {', '.join(sorted(lost))} cannot be read"
+    return None, None
+
+
+def _path_read(root, feature, name):
+    def unreadable(reason):
+        return _path_lines("none", f"unreadable — {reason}")
+
+    try:
+        project, rows = load_project(root)
+        if project is None:
+            return unreadable("; ".join(row.message for row in rows))
+        chosen, source = name, "named"
+        if name is None:
+            chosen, reason = _path_row(project, feature)
+            if reason is not None:
+                return unreadable(reason)
+            source = "row" if chosen is not None else "default"
+            chosen = chosen if chosen is not None else "development"
+        holders = [pack for pack in project.composed if chosen in _declared_paths(pack)]
+        if len(holders) > 1:
+            return unreadable(f"path {chosen} is supplied by more than one composed pack: "
+                              f"{', '.join(sorted(pack.name for pack in holders))}")
+        skills = _path_skills(project.composed)
+        if not holders:
+            return (_path_lines("none", "none", skills=skills) if source == "default"
+                    else _path_lines(chosen, "uncomposed", skills=skills))
+        declared = _path_declaration(holders[0], chosen)
+        if source == "default":
+            return _path_lines(chosen, source, stages=declared["stages"], skills=skills)
+        depth = declared["depth"] if declared["depth"] in _depth_profiles(project.packs) else None
+        return _path_lines(chosen, source, declared["preflight-items"], depth,
+                           declared["stages"], skills)
+    except Exception as error:
+        return unreadable(f"{type(error).__name__}: {error}")
+
+
+def doctor_paths(root, feature=None, name=None):
+    if feature is not None or name is not None:
+        print("\n".join(_path_read(root, feature, name)))
+        return 0
+    _rel, document, _error = load_manifest(root)
+    project, rows = load_project(root)
+    if project is None:
+        return print_report([_doctor_banner(document)], rows, [], "doctor")
+    lines = sorted({(name, pack.name) for pack in project.composed
+                    for name in _declared_paths(pack)})
+    for name, holder in lines:
+        print(f"{name}  {holder}")
+    if not lines:
+        print("no path is composed")
+    return 0
 
 
 def workspace_projects(root):
@@ -3989,15 +5051,42 @@ def automode(root, apply=False):
     return 0
 
 
-def budget(root, hub, feature):
+def budget_plan(root, project, given):
+    outside = _outside_root(given)
+    if outside is not None:
+        return _refuse(f"the plan path {outside}: {given}", verb="budget")
+    path = root / given
+    if not path.is_file():
+        return _refuse(f"no file at {given}", verb="budget")
+    print(f"budget: project {root}; memory {root}; feature none")
+    slot = budget_slot(root, project, "process-docs", "Plan-file budget", "plan")
+    if slot.reason is not None:
+        print(f"NOT CHECKED  Plan-file budget  .claude/bindings  {slot.reason}")
+        return 0
+    rel = _rel(root, path)
+    try:
+        size = path.stat().st_size
+    except OSError as error:
+        print(f"NOT CHECKED  Plan-file budget  {rel}  cannot read: {error}")
+        return 0
+    state = "OVER" if size > slot.budget else "WITHIN"
+    print(f"{state}  Plan-file budget  {rel}  {size} of {slot.budget} bytes")
+    return 0
+
+
+def budget(root, hub, feature, plan=None):
+    if plan is not None and (feature is not None or hub is not None):
+        return _refuse("--plan takes neither --feature nor --hub", verb="budget")
     project, rows = load_project(root)
     if project is None:
         return _refuse(rows[0].message, verb="budget")
+    if plan is not None:
+        return budget_plan(root, project, plan)
     if feature is not None and (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", feature)
                                 or ".." in feature):
         return _refuse(f"invalid feature name {feature!r}", verb="budget")
     memory_root = hub or root
-    kinds = ("status", "body", "plan") if feature is not None else ("status",)
+    kinds = ("status", "body") if feature is not None else ("status",)
     items = budget_items(root, project, memory_root, feature, kinds)
     if feature is not None:
         for item in items:
@@ -4206,6 +5295,23 @@ def _close_paths(root, project, paths):
     return "PASS", f"{len(paths)} files: no binding, settings, fragment or locked doc"
 
 
+def _close_release(root, project, branch):
+    if branch is None:
+        return None
+    value, reason = _slot_value(root, project, "release", "light-lane", "Release branch")
+    if reason is not None:
+        return None
+    span = SLOT_SPAN.search(value)
+    text = span.group(1) if span is not None else ""
+    if "<version>" not in text:
+        return "HUMAN", "Release branch slot: the value names no <version> pattern"
+    head, tail = text.split("<version>", 1)
+    pattern = re.escape(head) + r"\d[0-9A-Za-z.+-]*" + re.escape(tail)
+    if re.fullmatch(pattern, branch, re.IGNORECASE):
+        return "HUMAN", f"{branch} is a release-prep branch; its merge is the human's"
+    return "PASS", f"{branch} is not a release-prep branch"
+
+
 def _entry_pattern(key):
     escaped = re.escape(key)
     return re.compile(rf"- \*\*(?:{escaped}(?:\*\*|\s)|`{escaped}`(?:\*\*|\s|:))")
@@ -4220,13 +5326,13 @@ def _entry_end(lines, index, end):
 
 def _close_block(branch, status):
     if branch is None:
-        return "HUMAN", "no branch"
+        return "HUMAN", "no branch", None
     if status is None:
-        return "HUMAN", "no STATUS file"
+        return "HUMAN", "no STATUS file", None
     try:
         text = Path(status).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
-        return "HUMAN", "cannot read the STATUS file"
+        return "HUMAN", "cannot read the STATUS file", None
     lines = text.split("\n")
     start = end = 0
     if "## Current" in lines:
@@ -4236,42 +5342,27 @@ def _close_block(branch, status):
     pattern = _entry_pattern(branch)
     found = [index for index in range(start, end) if pattern.match(lines[index])]
     if not found:
-        return "HUMAN", f"no block for {branch} under ## Current"
+        return "HUMAN", f"no block for {branch} under ## Current", None
     if len(found) > 1:
-        return "HUMAN", f"{len(found)} blocks for {branch}"
+        return "HUMAN", f"{len(found)} blocks for {branch}", None
     block = "\n".join(lines[found[0]:_entry_end(lines, found[0], end)])
-    words = [f"{word} on the block" for word in ("human-ask", "human-check") if word in block]
+    words = [f"{word} on the block" for word in ("human-ask", "human-check", "human-resolved")
+             if word in block]
     if words:
-        return "HUMAN", "; ".join(words)
-    return "PASS", "no human-ask, no human-check"
+        return "HUMAN", "; ".join(words), block
+    return "PASS", "no human-ask, no human-check, no human-resolved", block
 
 
-def _close_items(items, brief):
+def _close_items(items, block):
     closed = list(dict.fromkeys(items))
-    if brief is None:
+    tokens = CLOSE_BATCH.findall(block or "")
+    if len(tokens) >= 2:
+        return "HUMAN", f"{len(tokens)} batch tokens on the block"
+    if not tokens:
         if len(closed) >= 2:
-            return "HUMAN", "a batch with no launch brief"
+            return "HUMAN", f"no batch token for {len(closed)} items"
         return "PASS", f"{len(closed)} items as declared"
-    try:
-        lines = Path(brief).read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):
-        return "HUMAN", "cannot read the brief"
-    lane = None
-    if "## Lane" in lines:
-        start = lines.index("## Lane") + 1
-        end = next((index for index in range(start, len(lines))
-                    if lines[index].startswith("## ")), len(lines))
-        lane = next((line.strip() for line in lines[start:end] if line.strip()), None)
-    if lane is None:
-        return "HUMAN", "the brief has no Lane"
-    if ", batch " not in lane:
-        if len(closed) >= 2:
-            return "HUMAN", f"the Lane names no batch for {len(closed)} items"
-        return "PASS", f"{len(closed)} items as declared"
-    declared = [name.strip() for name in lane.split(", batch ", 1)[1].split(",")]
-    if not all(re.fullmatch(r"[^\s,]+", name) for name in declared):
-        return "HUMAN", "the Lane's batch does not parse"
-    declared = list(dict.fromkeys(declared))
+    declared = list(dict.fromkeys(tokens[0].split(", ")))
     if set(declared) != set(closed):
         return "HUMAN", (f"items {', '.join(closed) or 'none'} not as declared "
                          f"{', '.join(declared)}")
@@ -4295,12 +5386,15 @@ def _close_upgrade(root):
         found.append(f"refused — {refusal}")
     else:
         outcome = next((outcome for outcome in run.outcomes
-                        if outcome.label not in ("unchanged", "preserved", "orphaned")), None)
+                        if outcome.label not in ("unchanged", "preserved",
+                                                 "orphaned: locally modified")), None)
         if outcome is not None:
             found.append(f"the dry run reads {outcome.label} {outcome.path}")
         if any(line.startswith("  manifest: ") for line in run.lines):
             found.append("the dry run writes the manifest")
-        found += [line.strip() for line in run.lines if line.startswith("  slots missing:")]
+        found += [line.strip() for line in run.lines
+                  if line.startswith(("  slots missing:", "  slots unfilled:",
+                                      "  slots to revisit:"))]
     failures, _warnings, _banners = validate_report(root)
     if failures:
         found.append(f"validate: {format_row(failures[0])}")
@@ -4316,7 +5410,7 @@ def _close_escaped(text):
     return CLOSE_CONTROL.sub(lambda match: repr(match.group())[1:-1], text)
 
 
-def close_class(root, declared, numstat, items, branch, status, brief, review, preflight, slot):
+def close_class(root, declared, numstat, items, branch, status, review, preflight, slot):
     project, rows = load_project(root)
     if project is None:
         return _refuse(rows[0].message, verb="close-class")
@@ -4335,9 +5429,13 @@ def close_class(root, declared, numstat, items, branch, status, brief, review, p
         reason = "control character in a path"
     checks.append(("paths", "HUMAN", reason) if reason is not None
                   else ("paths", *_close_paths(root, project, paths)))
-    checks.append(("block", *_close_block(branch, status)))
-    if items or brief is not None:
-        checks.append(("items", *_close_items(items, brief)))
+    state, detail, block = _close_block(branch, status)
+    checks.append(("block", state, detail))
+    release = _close_release(root, project, branch)
+    if release is not None:
+        checks.append(("release", *release))
+    if items or CLOSE_BATCH.search(block or ""):
+        checks.append(("items", *_close_items(items, block)))
     checks.append(("review", *_close_reading("review", review, "clean")))
     checks.append(("preflight", *_close_reading("preflight", preflight, "PASS")))
     upgraded = MANIFEST_REL in paths and all(rel in (MANIFEST_REL, "CLAUDE.md")
@@ -4425,13 +5523,11 @@ def upgrade_outcomes(project, composition, take_theirs, paths):
         if not _shipped(path):
             outcomes.append(Outcome(path, "dropped from the ledger", None, None, None))
             continue
+        on_disk = project.root / path
         if path not in sources and path not in texts:
-            outcomes.append(Outcome(path, "orphaned",
-                                    "no composed pack ships it; the human removes it or "
-                                    "composes the pack that now ships it", None, None))
+            outcomes.append(_orphan_outcome(path, on_disk, ledger[path]))
             continue
         disk = None
-        on_disk = project.root / path
         if on_disk.is_file():
             try:
                 disk = on_disk.read_bytes()
@@ -4480,6 +5576,25 @@ def upgrade_outcomes(project, composition, take_theirs, paths):
     return outcomes, None
 
 
+ORPHAN_DETAIL = ("no composed pack ships it; the human removes it or "
+                 "composes the pack that now ships it")
+
+
+def _orphan_outcome(path, on_disk, recorded):
+    if not os.path.lexists(on_disk):
+        return Outcome(path, "dropped from the ledger",
+                       "no composed pack ships it; absent on disk", None, None)
+    if on_disk.is_symlink() or not on_disk.is_file():
+        return Outcome(path, "orphaned: unreadable", "not a regular file", None, None)
+    try:
+        data = on_disk.read_bytes()
+    except OSError as exc:
+        return Outcome(path, "orphaned: unreadable", exc.strerror, None, None)
+    if ledger_hash(data) == recorded:
+        return Outcome(path, "removed", None, None, None)
+    return Outcome(path, "orphaned: locally modified", ORPHAN_DETAIL, None, None)
+
+
 def _preserve_outcome(path, disk, planned, ledgered, composition):
     if disk is None:
         return (Outcome(path, "missing", None, None, None) if ledgered
@@ -4505,7 +5620,7 @@ def _managed_outcome(path, disk, composition):
                  if existing is not None else None)
     if rewritten is None:
         return Outcome(path, "not written: unusable markers", None, None, None)
-    if rewritten == existing:
+    if ledger_hash(rewritten.encode("utf-8")) == ledger_hash(disk):
         return Outcome(path, "unchanged", None, None, None)
     data = rewritten.encode("utf-8")
     return Outcome(path, "merged", None, data, ledger_hash(data))
@@ -4559,8 +5674,41 @@ def _missing_slots(body, template):
             if not any(line.startswith(f"- {label}:") for line in body)]
 
 
+def _slot_text(lines, label):
+    prefix = f"- {label}:"
+    return next((line[len(prefix):].rstrip() for line in lines if line.startswith(prefix)), None)
+
+
+def _unfilled_slots(body, template):
+    if _answers_none(body):
+        return []
+    slots = [(label, _slot_text(template.splitlines(), label), _slot_text(body, label))
+             for label in _slot_labels(template)]
+    if not any("TODO" in shipped and value is not None and "TODO" not in value
+               for _label, shipped, value in slots):
+        return []
+    return [label for label, _shipped, value in slots if value is not None and "TODO" in value]
+
+
+def _revisit_slots(body, template, revisits, recorded, composed):
+    low, high = _version_triple(recorded), _version_triple(composed)
+    if low is None or high is None or _answers_none(body):
+        return []
+    shipped = template.splitlines()
+    labels = []
+    for label in _slot_labels(template):
+        crossed = [version for slot, version in revisits
+                   if slot == label and low < _version_triple(version) <= high]
+        value = _slot_text(body, label)
+        if crossed and value is not None and value != _slot_text(shipped, label):
+            labels.append(f"{label} at {max(crossed, key=_version_triple)}")
+    return labels
+
+
 def _report_slots(project, composition, outcomes):
-    lines = []
+    missing_lines = []
+    unfilled_lines = []
+    revisit_lines = []
     for outcome in outcomes:
         pack = _bindings_pack(outcome.path, composition.composed)
         on_disk = project.root / outcome.path
@@ -4570,18 +5718,33 @@ def _report_slots(project, composition, outcomes):
         if existing is None:
             continue
         declared = _declared_bindings(pack)
-        fields = []
+        revisits = _declared_revisits(pack)
+        recorded = project.named.get(pack.name)
+        composed = composition.versions[pack.name]
+        missing = []
+        unfilled = []
+        revisit = []
         for key in declared:
             body = _binding_section(existing, key)
             template = pack.texts.get(f"{pack.rel}/{declared[key]}")
             if composition.fillers.get(key) != pack.name or body is None or template is None:
                 continue
-            missing = _missing_slots(body, template)
-            if missing:
-                fields.append(f"{key}: {', '.join(missing)}")
-        if fields:
-            lines.append(f"  slots missing: {outcome.path} ({'; '.join(fields)})")
-    return lines
+            labels = _missing_slots(body, template)
+            if labels:
+                missing.append(f"{key}: {', '.join(labels)}")
+            labels = _unfilled_slots(body, template)
+            if labels:
+                unfilled.append(f"{key}: {', '.join(labels)}")
+            labels = _revisit_slots(body, template, revisits.get(key, []), recorded, composed)
+            if labels:
+                revisit.append(f"{key}: {', '.join(labels)}")
+        if missing:
+            missing_lines.append(f"  slots missing: {outcome.path} ({'; '.join(missing)})")
+        if unfilled:
+            unfilled_lines.append(f"  slots unfilled: {outcome.path} ({'; '.join(unfilled)})")
+        if revisit:
+            revisit_lines.append(f"  slots to revisit: {outcome.path} ({'; '.join(revisit)})")
+    return missing_lines + unfilled_lines + revisit_lines
 
 
 def _report_design_docs(project, composition):
@@ -4666,7 +5829,10 @@ def _report_command_words(project):
 
 
 def upgrade_manifest_text(project, composition, outcomes):
-    merged = {**{rel: digest for rel, digest in project.ledger.items() if _shipped(rel)},
+    dropped = {outcome.path for outcome in outcomes
+               if outcome.label in ("dropped from the ledger", "removed")}
+    merged = {**{rel: digest for rel, digest in project.ledger.items()
+                 if _shipped(rel) and rel not in dropped},
               **{outcome.path: outcome.digest for outcome in outcomes
                  if outcome.digest is not None}}
     preset, parent = project.manifest.get("preset"), project.manifest.get("parent")
@@ -4682,7 +5848,7 @@ def upgrade_report(project, composition, outcomes, dry_run, take_theirs=None):
                             and ledger_hash(path.read_bytes()) == ledger_hash(rendered))
     lines = [f"upgrade: {root}", _report_packs(project, composition)]
     lines += [f"  {outcome.label}: {outcome.path} ({outcome.detail})"
-              if outcome.label in ("appended", "orphaned")
+              if outcome.detail is not None
               else f"  {outcome.label}: {outcome.path}"
               for outcome in outcomes if outcome.label != "unchanged"]
     lines.append(f"  unchanged: {sum(1 for o in outcomes if o.label == 'unchanged')} files")
@@ -4722,10 +5888,138 @@ def _loader_reason(root, row):
     return f"{row.path}: {row.message}"
 
 
-def upgrade_plan(root, dry_run, take_theirs):
-    project, rows = load_project(root)
+SIDE_FIELDS = ("base", "preset", "parent", "packs", "files", "bindings")
+
+SIDE_MAPS = ("packs", "files", "bindings")
+
+
+def read_conflicted(root, path):
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None, f"cannot read the conflicted list {path}"
+    paths = set()
+    for number, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        rel = _unquote_numstat_path(line)
+        if not rel:
+            return None, f"conflicted list line {number} does not parse"
+        paths.add(rel)
+    if not paths:
+        return None, f"the conflicted list {path} lists no path"
+    for rel in sorted(paths):
+        ok, reason = contained(root, rel)
+        if ok and "." in rel.split("/"):
+            ok, reason = False, "holds a '.' segment"
+        if not ok:
+            return None, f"{rel} is not a contained path: {reason}"
+    return sorted(paths), None
+
+
+def side_shape_reason(document):
+    if not isinstance(document, dict):
+        return "the document is not an object"
+    for field in SIDE_FIELDS:
+        if field not in document:
+            return f"it has no {field}"
+    for field in SIDE_MAPS:
+        if not isinstance(document[field], dict):
+            return f"its {field} is not an object"
+    return None
+
+
+def read_side(path):
+    try:
+        document = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+        return None, f"the side {path} is not usable: invalid JSON: {exc}"
+    except OSError as exc:
+        return None, f"the side {path} is not usable: unreadable: {exc}"
+    reason = side_shape_reason(document)
+    if reason is not None:
+        return None, f"the side {path} is not usable: {reason}"
+    return document, None
+
+
+def reconcile_manifest(root, ours, theirs, listed):
+    differing = []
+    for field in ("base", "preset", "parent", "packs", "bindings"):
+        mine, other = ours[field], theirs[field]
+        if field == "packs":
+            mine, other = sorted(mine), sorted(other)
+        if mine != other:
+            differing.append(f"{field}: ours {json.dumps(mine, sort_keys=True)}, "
+                             f"theirs {json.dumps(other, sort_keys=True)}")
+    if differing:
+        return None, "the manifest's sides disagree on " + "; on ".join(differing)
+    mine, other = ours["files"], theirs["files"]
+    paths = sorted((set(mine) | set(other) | set(listed)) - {MANIFEST_REL})
+    for path in paths:
+        ok, reason = contained(root, path)
+        if not ok:
+            return None, f"{path} is not a contained path: {reason}"
+    ledger = {}
+    for path in paths:
+        if path not in listed and path in mine and path in other and mine[path] == other[path]:
+            ledger[path] = mine[path]
+        elif (root / path).is_file():
+            try:
+                ledger[path] = ledger_hash((root / path).read_bytes())
+            except OSError as exc:
+                return None, f"{path} is not readable: {exc.strerror}"
+    return {"harness": HARNESS_VERSION, "base": ours["base"], "preset": ours["preset"],
+            "packs": ours["packs"], "parent": ours["parent"], "files": ledger,
+            "bindings": ours["bindings"]}, None
+
+
+def conflict_manifest(root, listed, sides):
+    if MANIFEST_REL in listed:
+        if sides is None:
+            return None, None, f"{MANIFEST_REL} is listed as conflicted and --sides was not given"
+        ours, reason = read_side(sides[0])
+        if reason is not None:
+            return None, None, reason
+        theirs, reason = read_side(sides[1])
+        if reason is not None:
+            return None, None, reason
+    else:
+        if sides is not None:
+            return None, None, f"--sides was given and {MANIFEST_REL} is not listed as conflicted"
+        _rel, ours, error = load_manifest(root)
+        if error is not None or side_shape_reason(ours) is not None:
+            return None, None, None
+        theirs = ours
+    document, reason = reconcile_manifest(root, ours, theirs, listed)
+    if reason is not None:
+        return None, None, reason
+    return document, set(ours["files"]) | set(theirs["files"]), None
+
+
+def upgrade_plan(root, dry_run, take_theirs, conflicted=None, sides=None):
+    listed, document, sided = [], None, None
+    if conflicted is not None:
+        listed, reason = read_conflicted(root, conflicted)
+        if reason is not None:
+            return None, reason
+        document, sided, reason = conflict_manifest(root, listed, sides)
+        if reason is not None:
+            return None, reason
+    project, rows = load_project(root, manifest=document)
     if project is None:
         return None, "; ".join(_loader_reason(root, row) for row in rows)
+    regenerated = [path for path in listed if path != MANIFEST_REL]
+    held = []
+    for path in regenerated:
+        try:
+            name = classify(path, project.classes)
+        except ClassificationError as exc:
+            return None, f"x-classification is not usable: {exc.args[0]}"
+        if name in ("PRESERVE", "managed"):
+            held.append(f"--conflicted {path} is classified {name}, not regenerated; "
+                        "resolve it first")
+    if held:
+        return None, "; ".join(held)
     composition = compose_plan(root, project.base, project.packs, sorted(project.named), None,
                                parent=project.parent_root if project.delta else None,
                                delta=project.delta, written=project.written,
@@ -4741,6 +6035,13 @@ def upgrade_plan(root, dry_run, take_theirs):
                                          ".claude/settings.json" in composition.texts)
     composition.notes += generated_notes(composition.generated,
                                          ".claude/settings.json" in composition.texts)
+    unwritable = [f"--conflicted {path} is not upgrade's to write: no composed pack ships it "
+                  "and no side's ledger holds a file there; resolve it first"
+                  for path in regenerated
+                  if path not in composition.sources and path not in composition.texts
+                  and not (path in sided and path in project.ledger)]
+    if unwritable:
+        return None, "; ".join(unwritable)
     paths = sorted(set(composition.sources) | set(composition.texts) | set(project.ledger))
     for path in paths:
         ok, reason = contained(root, path)
@@ -4762,12 +6063,12 @@ def upgrade_apply(run):
         "data": {outcome.path: outcome.data for outcome in run.outcomes
                  if outcome.data is not None},
         "manifest": lambda _files: upgrade_manifest_text(project, composition, run.outcomes),
-    })
+    }, removals=[o.path for o in run.outcomes if o.label == "removed"])
     return failure
 
 
-def upgrade(root, dry_run, take_theirs):
-    run, refusal = upgrade_plan(root, dry_run, take_theirs)
+def upgrade(root, dry_run, take_theirs, conflicted=None, sides=None):
+    run, refusal = upgrade_plan(root, dry_run, take_theirs, conflicted, sides)
     if refusal is not None:
         return _refuse(refusal, verb="upgrade")
     print("\n".join(run.lines))
@@ -5042,6 +6343,8 @@ def _platform(cwd):
 
 
 def _lane(branch):
+    if branch.startswith("proto-"):
+        return "prototype"
     for prefix in ("feat-", "design-", "light-"):
         if branch.startswith(prefix):
             return prefix[:-1]
@@ -5546,26 +6849,46 @@ def main(argv=None):
                        help="the project to grow (default: the current working directory)")
     checker = commands.add_parser(
         "doctor", help="report a project's drift, local items and broken state; writes nothing",
-        description="doctor [--all] reads a project against its base, or with --all a workspace "
-                    "root and its immediate children, reports drift, local items and broken "
-                    "state, writes nothing, and exits 1 only for a broken project.")
+        description="doctor [--all | --slots | --paths] reads a project against its base, or "
+                    "with --all a workspace root and its immediate children, reports drift, "
+                    "local items and broken state, writes nothing, and exits 1 only for a broken "
+                    "project. With --slots it prints, in place of that report, the whole-key "
+                    "slots each composed file never names and the composed block bytes. With "
+                    "--paths it prints, in place of that report, one line per composed path with "
+                    "its pack, or that none is composed. With --feature or --name, each needing "
+                    "--paths, it prints one path's read instead and exits 0 whatever it finds.")
     checker.add_argument("--root", type=_directory, default=Path.cwd(),
                          help="the project to check, or the workspace root with --all "
                               "(default: the current working directory)")
-    checker.add_argument("--all", action="store_true",
-                         help="check the root and each immediate child directory holding "
-                              ".claude/harness.json")
+    checker.add_argument("--feature", help="the feature whose row --paths reads")
+    checker.add_argument("--name", help="the path --paths reads, no row read")
+    scope = checker.add_mutually_exclusive_group()
+    scope.add_argument("--all", action="store_true",
+                       help="check the root and each immediate child directory holding "
+                            ".claude/harness.json")
+    scope.add_argument("--slots", action="store_true",
+                       help="list the whole-key slots never named and the composed block bytes")
+    scope.add_argument("--paths", action="store_true",
+                       help="list the composed paths and their packs")
     upgrader = commands.add_parser(
         "upgrade",
         help="plan a project's upgrade against its base, report it, and apply the plan",
         description="upgrade [--dry-run] [--all] plans a project against its base, reports one "
-                    "outcome per file, and applies it unless --dry-run or --all.")
+                    "outcome per file, and applies it unless --dry-run or --all. With "
+                    "--conflicted FILE [--sides OURS THEIRS] it plans over an open merge, FILE "
+                    "listing the conflicted paths and OURS and THEIRS holding the manifest at "
+                    "each side's revision.")
     upgrader.add_argument("--root", type=_directory, default=Path.cwd(),
                           help="the project to upgrade, or the workspace root with --all "
                                "(default: the current working directory)")
     upgrader.add_argument("--dry-run", action="store_true",
                           help="plan and report, writing nothing")
+    upgrader.add_argument("--sides", nargs=2, default=None, metavar=("OURS", "THEIRS"),
+                          help="files holding the manifest at each side's revision, with "
+                               "--conflicted where it lists the manifest")
     picked = upgrader.add_mutually_exclusive_group()
+    picked.add_argument("--conflicted", default=None, metavar="FILE",
+                        help="the saved conflicted-path read, one project-relative path per line")
     picked.add_argument("--take-theirs", default=None, metavar="FILE",
                         help="a project-relative ledgered file to replace even though it is "
                              "locally modified")
@@ -5609,16 +6932,20 @@ def main(argv=None):
     budgeter = commands.add_parser(
         "budget", help="report budget items for a gate; writes nothing",
         description="budget [--hub DIR] [--feature NAME] reports a project's budget items for a "
-                    "gate — STATUS, and with --feature that feature's architecture-doc body and "
-                    "plan files — one line each, then budget: PASS or budget: FAIL; it exits 1 "
-                    "on a FAIL and only reads.")
+                    "gate — STATUS, and with --feature that feature's architecture-doc body — "
+                    "one line each, then budget: PASS or budget: FAIL; it exits 1 on a FAIL and "
+                    "only reads. budget --plan PATH reports one plan file's bytes against the "
+                    "plan-file budget, for phase-pickup's PLAN step: one line, OVER, WITHIN or "
+                    "NOT CHECKED, no verdict; it exits 0 over budget, is refused beside --feature "
+                    "or --hub, and only reads.")
     budgeter.add_argument("--root", type=_directory, default=Path.cwd(),
                           help="the project to check (default: the current working directory)")
     budgeter.add_argument("--hub", type=_directory, default=None,
                           help="the hub whose memory/STATUS.md is checked (default: --root)")
     budgeter.add_argument("--feature", default=None, metavar="NAME",
-                          help="the feature whose architecture-doc body and plan files are "
-                               "also checked")
+                          help="the feature whose architecture-doc body is also checked")
+    budgeter.add_argument("--plan", default=None, metavar="PATH",
+                          help="the plan file to report, relative to --root")
     bounder = commands.add_parser(
         "bounds", help="check a light-lane changeset against its class's bounds; writes nothing",
         description="bounds [--class CLASS] [--numstat FILE] [--item ID] checks a saved diff "
@@ -5639,9 +6966,10 @@ def main(argv=None):
         help="resolve a light-lane close to delegated, audited or human from its evidence; "
              "writes nothing",
         description="close-class [--class CLASS] [--numstat FILE] [--item ID] [--branch NAME] "
-                    "[--status FILE] [--brief FILE] [--review READING] [--preflight READING] "
+                    "[--status FILE] [--review READING] [--preflight READING] "
                     "[--slot] resolves a light-lane close to delegated, audited or human from "
-                    "its evidence against the classes Delegated classes slot, or with --slot "
+                    "its evidence against the classes Delegated classes slot, a branch matching "
+                    "the release binding's Release branch slot read human, or with --slot "
                     "reads that slot alone; it exits 1 only on a refusal and only reads.")
     closer.add_argument("--root", type=_directory, default=Path.cwd(),
                         help="the project to check (default: the current working directory)")
@@ -5656,8 +6984,6 @@ def main(argv=None):
                         help="the branch whose block the STATUS file holds")
     closer.add_argument("--status", default=None, metavar="FILE",
                         help="the STATUS file holding the branch's block under ## Current")
-    closer.add_argument("--brief", default=None, metavar="FILE",
-                        help="the launch brief whose ## Lane declares the batch")
     closer.add_argument("--review", default=None, metavar="READING",
                         help="the PM's reading of the review at the closing head: clean or open")
     closer.add_argument("--preflight", default=None, metavar="READING",
@@ -5697,11 +7023,24 @@ def main(argv=None):
         return add(args.pack, args.root)
 
     if args.command == "doctor":
+        if args.feature is not None and args.name is not None:
+            return _refuse("--feature takes no --name", verb="doctor")
+        if args.feature is not None and not args.paths:
+            return _refuse("--feature needs --paths", verb="doctor")
+        if args.name is not None and not args.paths:
+            return _refuse("--name needs --paths", verb="doctor")
+        if args.slots:
+            return doctor_slots(args.root)
+        if args.paths:
+            return doctor_paths(args.root, args.feature, args.name)
         return doctor_all(args.root) if args.all else doctor(args.root)
 
     if args.command == "upgrade":
+        if args.sides is not None and args.conflicted is None:
+            return _refuse("--sides needs --conflicted", verb="upgrade")
         return (upgrade_all(args.root) if args.all
-                else upgrade(args.root, args.dry_run, args.take_theirs))
+                else upgrade(args.root, args.dry_run, args.take_theirs, args.conflicted,
+                             args.sides))
 
     if args.command == "promote":
         return promote(args.path, args.root, args.to, args.new_pack, args.kind)
@@ -5713,14 +7052,14 @@ def main(argv=None):
         return usage_report(args.dir, args.root, args.since)
 
     if args.command == "budget":
-        return budget(args.root, args.hub, args.feature)
+        return budget(args.root, args.hub, args.feature, args.plan)
 
     if args.command == "bounds":
         return bounds(args.root, args.declared, args.numstat, args.items or [])
 
     if args.command == "close-class":
         return close_class(args.root, args.declared, args.numstat, args.items or [],
-                           args.branch, args.status, args.brief, args.review, args.preflight,
+                           args.branch, args.status, args.review, args.preflight,
                            args.slot)
 
     if args.command == "automode":

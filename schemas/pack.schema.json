@@ -62,7 +62,12 @@
           "items": { "type": "string", "pattern": "^[a-z0-9-]+\\.[a-z0-9]+$" }
         },
         "settings": { "type": "string", "minLength": 1, "pattern": "\\.json$" },
-        "automode": { "type": "string", "minLength": 1, "pattern": "\\.md$" }
+        "automode": { "type": "string", "minLength": 1, "pattern": "\\.md$" },
+        "paths": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/path" },
+          "uniqueItems": true
+        }
       },
       "required": ["agents", "skills", "preflight-checks", "references"],
       "additionalProperties": false
@@ -83,7 +88,19 @@
           "key": { "$ref": "#/$defs/identifier" },
           "file": { "type": "string", "minLength": 1 },
           "required": { "type": "boolean" },
-          "interview": { "type": "string" }
+          "interview": { "type": "string" },
+          "revisit": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "slot": { "type": "string", "minLength": 1 },
+                "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(?![\\s\\S])" }
+              },
+              "required": ["slot", "version"],
+              "additionalProperties": false
+            }
+          }
         },
         "required": ["key", "file", "required"],
         "additionalProperties": false
@@ -106,6 +123,34 @@
   ],
   "additionalProperties": false,
   "$defs": {
-    "identifier": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }
+    "identifier": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "path": {
+      "type": ["string", "object"],
+      "pattern": "^[a-z][a-z0-9-]*$",
+      "properties": {
+        "name": { "$ref": "#/$defs/identifier" },
+        "stages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "$ref": "#/$defs/identifier" },
+              "skill": { "$ref": "#/$defs/identifier" }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+          }
+        },
+        "preflight-items": {
+          "type": "array",
+          "items": { "enum": [1, 2, 3, 4, 5, 6] },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "depth": { "type": "string", "minLength": 1 }
+      },
+      "required": ["name"],
+      "additionalProperties": false
+    }
   }
 }

@@ -26,7 +26,12 @@
     "bindings": {
       "description": "Binding keys the skill consults (design §6.3, core-pack decision R); optional — the body's Bindings section states what each supplies and the degradation path.",
       "type": "array",
-      "items": { "$ref": "#/$defs/identifier" },
+      "items": {
+        "oneOf": [
+          { "$ref": "#/$defs/identifier" },
+          { "$ref": "#/$defs/slotDeclaration" }
+        ]
+      },
       "uniqueItems": true
     },
     "status": {
@@ -43,6 +48,24 @@
   },
   "required": ["name", "description", "kind", "status"],
   "$defs": {
-    "identifier": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" }
+    "identifier": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "slotDeclaration": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/identifier" },
+      "additionalProperties": {
+        "type": "array",
+        "items": { "$ref": "#/$defs/slotLabel" },
+        "minItems": 1,
+        "uniqueItems": true
+      }
+    },
+    "slotLabel": {
+      "type": "string",
+      "pattern": "^[^,\\[\\]:`—]+$",
+      "maxLength": 40,
+      "not": { "pattern": "^\\s|\\s$" }
+    }
   }
 }

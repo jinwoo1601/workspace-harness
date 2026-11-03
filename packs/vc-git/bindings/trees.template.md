@@ -5,7 +5,7 @@
 - Create procedure: in the hub, `git show-ref --verify --quiet refs/heads/<branch>` finding nothing, then `git worktree add -b <branch> "<path>" <main branch>`
 - List read: `git worktree list` — one line per tree, the hub's first
 - Clean read: `git status --short` in the tree — empty is clean
-- Catch-up procedure: in the branch tree, `git merge <main branch>`; a conflict stops, and `git merge --abort` undoes it
+- Catch-up procedure: in the branch tree, `git -c core.attributesFile=.claude/references/vc-git/merge-attributes.txt merge <main branch>`; a conflict leaves the merge open: `git diff --name-only --diff-filter=U` lists its paths, `git add -- <paths>` marks each resolved, `git commit -F <message file>`, with no pathspec, concludes it, and `git merge --abort` undoes it
 - Remove procedure: `py .claude/references/vc-git/tree-remove.py "<path>"`, run as written from the hub or any tree of the repository — one command, never wrapped in the Hub slot's idiom: it waits for the directory's release, runs `git worktree remove "<path>"` (never forced, so a tree with a pending change is refused), reads back, and prints `removed`, `refused`, `absent`, `held` or `half-removed`; the branch is kept
 - Writer-branch naming: TODO (the branch a writer tree is cut on, as a name in backticks holding both `<branch>` and `<unit>`, by default `<branch>--<unit>`, cut from the branch's tip — the WorktreeCreate hook, parked, would fill `<unit>` with the name Claude Code gives the writer)
 - Pool: TODO (writer trees kept for reuse, or `none`)

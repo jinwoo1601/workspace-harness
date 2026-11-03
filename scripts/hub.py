@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # =============================================================================
-# Purpose:  Hub helpers for memory writes, the STATUS move, the memory commit, the session list, the predecessor read, the hub lock, the one-command hub write and its clearing verb
+# Purpose:  Hub helpers for memory writes, the STATUS move, the memory commit, the session list, the predecessor read, the hub lock, the one-command hub write, its clearing verb, the scratch clear, the handoffs sweep, the version check and the level check
 # Layer:    Scripts
-# Owns:     Refusal (exception class), Held (exception class), Stray (exception class), Correctable (exception class), Migration (class), GitBackend (class), PlasticBackend (class), HubLock (class), EditAction (argparse action class)
+# Owns:     Refusal (exception class), Held (exception class), Stray (exception class), Correctable (exception class), RemovalHalted (exception class), Migration (class), GitBackend (class), PlasticBackend (class), HubLock (class), EditAction (argparse action class)
 # Depends:  (none)
 # =============================================================================
 
@@ -14,11 +14,12 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 UPDATED_LINE = re.compile(r"updated: \d{4}-\d{2}-\d{2}")
@@ -33,6 +34,8 @@ LIST_PREFIX = "- List command:"
 
 SYSTEM_PREFIX = "- System:"
 
+RELEASE_FILES_PREFIX = "- Release files:"
+
 BRANCH_LINE = re.compile(r"Branch ([^@]+)@(.+@.+)")
 
 STATUS_HEADER = re.compile(r"STATUS (\d+)(?: |$)")
@@ -41,11 +44,25 @@ MOVE_TEXT = re.compile(r"\d+(?:\.\d+)?% (.+?) ([A-Za-z]:[\\/].*)")
 
 ADDED_ITEM = re.compile(r"Item (.+) was correctly added")
 
+PREVIEW_NONE = "STATUS ALREADY_CONNECTED No merges detected"
+
+NO_HANDOFFS = "read: Can't resolve the selector for the item /memory/handoffs"
+
+PREVIEW_LINES = (("M", re.compile(r"FILE_SRC (/.*[^/]) \d+ \d+ \d+")),
+                 ("M", re.compile(r"FILE_CONFLICT (/.*[^/]) \d+ \d+ \d+ \d+")),
+                 ("A", re.compile(r"APPLY ADD (/.*[^/])")))
+
 UNBOUND_VALUES = ("todo", "none")
 
 LIST_TIMEOUT = 30
 
+TRANSCRIPTS = "~/.claude/projects"
+
+SESSION_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
 WAIT_POLL = 2
+
+CHILD_WAIT = 300
 
 PREDECESSOR_TOKEN = "<predecessor>"
 
@@ -55,7 +72,7 @@ BRIEF_ESCAPE = "<<brief>>"
 
 LOCK_NAME = "harness-hub-lock.json"
 
-LOCK_WAIT = 10
+LOCK_WAIT = 60
 
 LOCK_POLL = 0.2
 
@@ -88,6 +105,14 @@ BRIEF_NAME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[^\W_]+(?:-[^\W_]+)*\.md")
 
 RESERVED_RECORDS = ("status.md",) + tuple(Path(path).name for path in APPEND_PATHS)
 
+MARK_SUFFIX = ".hub-write"
+
+MARK_LANDED = "landed"
+
+ARGV_ROOM = 16384
+
+SWEEP_ASK_RULE = re.compile(r"Bash\(py (?:.+/)?hub\.py sweep-handoffs:\*\)")
+
 
 class Refusal(Exception):
     pass
@@ -107,6 +132,12 @@ class Correctable(Refusal):
     def __init__(self, message, part=None):
         super().__init__(message)
         self.part = part
+
+
+class RemovalHalted(Exception):
+    def __init__(self, message, undone=True):
+        super().__init__(message)
+        self.undone = undone
 
 
 class EditAction(argparse.Action):
@@ -277,6 +308,23 @@ def section_body(lines, heading):
     return body
 
 
+def cited_briefs(root, paths):
+    try:
+        text = read_lf(root / "memory" / "STATUS.md")
+    except (OSError, UnicodeDecodeError) as error:
+        raise Refusal(f"read: cannot read memory/STATUS.md, so citations cannot be judged: "
+                      f"{error}") from None
+    try:
+        body = section_body(text.split("\n"), "## Current")
+    except ValueError:
+        raise Refusal("read: memory/STATUS.md has no ## Current, so citations cannot be "
+                      "judged") from None
+    current = "\n".join(body).replace("\\", "/").casefold()
+    return {path for path in paths
+            if re.search(re.escape(path.replace("\\", "/").casefold()) + r"(?![\w-]|\.\w)",
+                         current)}
+
+
 def check_layout(lines):
     if [line for line in lines if line.startswith("## ")] != list(LAYOUT):
         raise Refusal("memory/STATUS.md is not in the four-section layout (already moved?)")
@@ -367,6 +415,43 @@ def started_after(later, earlier):
     numbers = all(isinstance(value, (int, float)) and not isinstance(value, bool)
                   for value in (later, earlier))
     return numbers and later > earlier
+
+
+def transcript_start(session_id):
+    if not isinstance(session_id, str) or SESSION_ID.fullmatch(session_id) is None:
+        return None
+    epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.timezone.utc)
+    try:
+        matches = list(Path(os.path.expanduser(TRANSCRIPTS)).glob(f"*/{session_id}.jsonl"))
+        if len(matches) != 1:
+            return None
+        with open(matches[0], "rb") as handle:
+            for line in handle:
+                try:
+                    record = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if not (isinstance(record, dict) and isinstance(record.get("timestamp"), str)):
+                    continue
+                try:
+                    moment = datetime.datetime.fromisoformat(record["timestamp"])
+                except ValueError:
+                    continue
+                if moment.utcoffset() is not None:
+                    return (moment - epoch) // datetime.timedelta(milliseconds=1)
+    except OSError:
+        return None
+    return None
+
+
+def first_start(entry):
+    started = entry.get("startedAt")
+    if not isinstance(started, (int, float)) or isinstance(started, bool):
+        return started
+    found = transcript_start(entry.get("sessionId"))
+    if found is None:
+        return started
+    return found if found < started else started
 
 
 def list_command_in(text):
@@ -580,10 +665,14 @@ def list_sessions(root):
         return None
     try:
         result = subprocess.run(command, shell=True, capture_output=True, timeout=LIST_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        raise Refusal(f"List command timed out after {LIST_TIMEOUT}s: {command}") from None
+    except subprocess.TimeoutExpired as expired:
+        raise Refusal(f"List command timed out after {LIST_TIMEOUT}s: {command}: "
+                      + first_line((expired.stderr or b"").decode("utf-8", "replace"),
+                                   (expired.stdout or b"").decode("utf-8", "replace"))) from None
     if result.returncode:
-        raise Refusal(f"List command exited {result.returncode}: {command}")
+        raise Refusal(f"List command exited {result.returncode}: {command}: "
+                      + first_line(result.stderr.decode("utf-8", "replace"),
+                                   result.stdout.decode("utf-8", "replace")))
     try:
         sessions = json.loads(result.stdout.decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -591,6 +680,36 @@ def list_sessions(root):
     if not isinstance(sessions, list):
         raise Refusal(f"List command output is not a JSON array: {command}")
     return sessions
+
+
+def child_processes(pid):
+    try:
+        result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                                 f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={pid}' "
+                                 "| Select-Object ProcessId,Name | ConvertTo-Json -Compress"],
+                                capture_output=True, timeout=LIST_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise Refusal(f"children read of pid {pid} timed out after {LIST_TIMEOUT}s") from None
+    except OSError as error:
+        raise Refusal(f"children read of pid {pid} could not run powershell.exe: "
+                      f"{error}") from None
+    if result.returncode:
+        raise Refusal(f"children read of pid {pid} exited {result.returncode}: "
+                      + first_line(result.stderr.decode("utf-8", "replace"),
+                                   result.stdout.decode("utf-8", "replace")))
+    text = result.stdout.decode("utf-8", "replace").strip()
+    try:
+        children = json.loads(text) if text else []
+    except json.JSONDecodeError:
+        children = None
+    if isinstance(children, dict):
+        children = [children]
+    if not (isinstance(children, list)
+            and all(isinstance(child, dict) and isinstance(child.get("ProcessId"), int)
+                    and not isinstance(child["ProcessId"], bool)
+                    and isinstance(child.get("Name"), str) for child in children)):
+        raise Refusal(f"children read of pid {pid} output is not process objects")
+    return [(child["ProcessId"], child["Name"]) for child in children]
 
 
 def sessions_at(root, tree, vacant=False):
@@ -624,31 +743,49 @@ def sessions_new(root, tree, wait, since):
         time.sleep(min(WAIT_POLL, left))
 
 
-def predecessor(root, tree, session_id):
-    sessions = list_sessions(root)
-    if sessions is None:
-        print("no List command bound", file=sys.stderr)
-        return 2
+def predecessor_case(sessions, tree, session_id):
     entry = next((entry for entry in sessions
                   if isinstance(entry, dict) and entry.get("sessionId") == session_id), None)
     if entry is None:
-        print("gone")
-        return 0
+        return "gone", None
     cwd = entry.get("cwd")
     if not (isinstance(cwd, str) and is_at_tree(cwd, tree)):
-        print(f"elsewhere {cwd if isinstance(cwd, str) else '-'}")
-        return 0
+        return f"elsewhere {cwd if isinstance(cwd, str) else '-'}", None
+    start = first_start(entry)
     if not any(other is not entry and isinstance(other, dict)
                and isinstance(other.get("cwd"), str) and is_at_tree(other["cwd"], tree)
-               and started_after(other.get("startedAt"), entry.get("startedAt"))
+               and started_after(first_start(other), start)
                for other in sessions):
-        print("alone")
-        return 0
+        return "alone", None
     if entry.get("id") in (None, ""):
-        print("no-id")
-        return 0
-    print(f"stop {entry['id']}")
-    return 0
+        return "no-id", None
+    return f"stop {entry['id']}", entry
+
+
+def predecessor(root, tree, session_id, wait):
+    deadline = time.monotonic() + wait
+    while True:
+        sessions = list_sessions(root)
+        if sessions is None:
+            print("no List command bound", file=sys.stderr)
+            return 2
+        line, entry = predecessor_case(sessions, tree, session_id)
+        if entry is None:
+            print(line)
+            return 0
+        pid = entry.get("pid")
+        if not isinstance(pid, int) or isinstance(pid, bool):
+            print(line)
+            return 0
+        children = child_processes(pid)
+        if not children:
+            print(line)
+            return 0
+        left = deadline - time.monotonic()
+        if left <= 0:
+            print("children " + ", ".join(f"{p} {n}" for p, n in children))
+            return 0
+        time.sleep(min(WAIT_POLL, left))
 
 
 def session_id():
@@ -708,10 +845,25 @@ class GitBackend:
         self._run("check-in", "commit", "-F", os.path.abspath(message), "--", *paths)
 
     def unstage(self, paths):
-        self._run("check-in", "reset", "-q", "--", *paths)
+        if not paths:
+            return
+        batch, count = [], 0
+        for path in self._spelled(paths):
+            if batch and count + len(path) + 3 > ARGV_ROOM:
+                self._run("check-in", "reset", "-q", "--", *batch)
+                batch, count = [], 0
+            batch.append(path)
+            count += len(path) + 3
+        self._run("check-in", "reset", "-q", "--", *batch)
 
     def blob(self, commit, path):
         return self._run("pin", "show", f"{commit}:{path}")
+
+    def gitlinks(self, commit):
+        output = self._run("pin", "ls-tree", "-r", "-z", "--full-tree", commit)
+        fields = [field for field in output.decode("utf-8", "replace").split("\0") if field]
+        entries = [field.split("\t", 1) for field in fields]
+        return {path for metadata, path in entries if metadata.startswith("160000 ")}
 
     def parent(self, commit):
         return self._run("pin", "rev-parse", f"{commit}^").decode("utf-8", "replace").strip()
@@ -720,13 +872,76 @@ class GitBackend:
         output = self._run("pin", "diff-tree", "-r", "--no-commit-id", "--name-only", "-z", commit)
         return [path for path in output.decode("utf-8", "replace").split("\0") if path]
 
+    def tip(self, name):
+        return self._run(f"tip {name}", "rev-parse", "--verify",
+                         f"refs/heads/{name}^{{commit}}").decode("utf-8", "replace").strip()
+
+    def _merge_base(self, main, branch):
+        return self._run("merge-base", "merge-base", f"refs/heads/{main}",
+                         f"refs/heads/{branch}").decode("utf-8", "replace").strip()
+
+    def _name_status(self, base, ref):
+        output = self._run("changed", "diff", "--name-status", "--no-renames", "-z", base, ref)
+        fields = [field for field in output.decode("utf-8", "replace").split("\0") if field]
+        changes = []
+        for index in range(0, len(fields), 2):
+            if fields[index] not in ("A", "M", "T", "D") or index + 1 == len(fields):
+                raise Refusal(f"changed: unrecognised status {fields[index]}")
+            changes.append((fields[index], fields[index + 1]))
+        return changes
+
+    def changed_from_main(self, main, branch):
+        return self._name_status(self._merge_base(main, branch), f"refs/heads/{branch}")
+
+    def moved_on_main(self, main, branch):
+        tip = self.tip(main)
+        base = self._merge_base(main, branch)
+        return base, tip, self._name_status(base, tip)
+
     def summary(self, commit):
         return self._run("pin", "log", "-1", "--format=%h %s",
                          commit).decode("utf-8", "replace").strip()
 
+    def _tree_names(self, step, rev):
+        output = self._run(step, "ls-tree", "-r", "-z", "--name-only", rev)
+        return {os.path.normcase(name): name
+                for name in output.decode("utf-8", "replace").split("\0") if name}
 
-def run_argv(argv):
-    return subprocess.run(argv, cwd=tempfile.gettempdir(), stdin=subprocess.DEVNULL,
+    def held_in(self, commit, paths):
+        names = self._tree_names("read", commit)
+        return {path for path in paths if os.path.normcase(path) in names}
+
+    def _spelled(self, paths):
+        names = self._tree_names("check-in", "HEAD")
+        return [names.get(os.path.normcase(path), path) for path in paths]
+
+    def remove_in(self, paths, message):
+        spelled = self._spelled(paths)
+        descriptor, file = tempfile.mkstemp(prefix="hub-sweep-", suffix=".txt")
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(b"\0".join(os.fsencode(path) for path in spelled))
+            self._run("check-in", "--literal-pathspecs", "rm", "-q",
+                      f"--pathspec-from-file={file}", "--pathspec-file-nul")
+            left = [path for path in spelled if os.path.lexists(self.root / path)]
+            if left:
+                raise Refusal(f"check-in: git rm left {' '.join(left)}")
+            self._run("check-in", "--literal-pathspecs", "commit", "-F", os.path.abspath(message),
+                      f"--pathspec-from-file={file}", "--pathspec-file-nul")
+        finally:
+            Path(file).unlink(missing_ok=True)
+
+    def deleted(self, commit):
+        output = self._run("pin", "diff-tree", "-r", "--no-commit-id", "--name-only",
+                           "--diff-filter=D", "-z", commit)
+        return [path for path in output.decode("utf-8", "replace").split("\0") if path]
+
+    def way_back(self, base):
+        return "git show <sweep>^:memory/handoffs/<name>\n<sweep> is this commit."
+
+
+def run_argv(argv, cwd=None):
+    return subprocess.run(argv, cwd=cwd or tempfile.gettempdir(), stdin=subprocess.DEVNULL,
                           capture_output=True)
 
 
@@ -758,12 +973,12 @@ class PlasticBackend:
     def _client(self):
         return [shutil.which("cm")]
 
-    def _cm(self, step, *args):
+    def _cm(self, step, *args, cwd=None):
         client = self._client()
         if client[0] is None:
             raise Refusal(f"{step}: cm not found")
         try:
-            result = run_argv([*client, *args])
+            result = run_argv([*client, *args], cwd=cwd)
         except FileNotFoundError:
             raise Refusal(f"{step}: cm not found") from None
         if result.returncode:
@@ -936,21 +1151,73 @@ class PlasticBackend:
             raise Refusal(f"pin: cm find: unrecognised line: {line}")
         return match.group(1)
 
-    def changed(self, commit):
+    def _log_items(self, commit):
         lines = cm_lines(self._cm("pin", "log", f"cs:{commit}@rep:{self._spec()}",
                                   "--csformat={changesetid}|{newline}{items}",
                                   "--itemformat={path}|{shortstatus}|{fullstatus}{newline}"))
         if not lines or lines[0] != f"{commit}|":
             raise Refusal(f"pin: cm log: unrecognised line: {lines[0] if lines else 'no output'}")
-        paths = []
         for line in lines[1:]:
             fields = line.rsplit("|", 2)
             if len(fields) != 3 or not fields[0].startswith("/"):
                 raise Refusal(f"pin: cm log: unrecognised line: {line}")
-            path = fields[0][1:]
-            if path and not (self.root / path).is_dir():
+            yield fields[0], fields[1]
+
+    def changed(self, commit):
+        paths = []
+        for item, status in self._log_items(commit):
+            path = item[1:]
+            if item == "/memory/handoffs" and status == "D":
+                paths += self._handoffs_at("pin", self.parent(commit))
+            elif path and not (self.root / path).is_dir():
                 paths.append(path)
         return paths
+
+    def tip(self, name):
+        lines = cm_lines(self._cm(f"tip {name}", "find", "changeset", f"where branch='{name}'",
+                                  "--format={changesetid}|{parent}|{branch}", "--nototal",
+                                  "on", "repository", f"'{self._spec()}'"))
+        kept = []
+        for line in lines:
+            match = re.fullmatch(r"(\d+)\|(-?\d+)\|(.+)", line)
+            if match is None:
+                raise Refusal(f"tip {name}: cm find: unrecognised line: {line}")
+            number, parent, full = match.groups()
+            if (full[1:] if full.startswith("/") else full) == name:
+                kept.append((number, parent))
+        parents = {parent for _, parent in kept}
+        tips = [number for number, _ in kept if number not in parents]
+        if len(tips) != 1:
+            raise Refusal(f"tip {name}: cm find: {len(tips)} tips on {name}")
+        return tips[0]
+
+    def changed_from_main(self, main, branch):
+        current = self.branch()
+        if current != main:
+            raise Refusal(f"read: on branch {current}, not {main}")
+        lines = cm_lines(self._cm("changed", "merge", f"br:/{branch}", "--machinereadable",
+                                  cwd=os.path.abspath(self.root)))
+        if lines == [PREVIEW_NONE]:
+            return []
+        if not lines:
+            raise Refusal("changed: cm merge: unrecognised line: no output")
+        changes = []
+        for line in lines:
+            for status, pattern in PREVIEW_LINES:
+                match = pattern.fullmatch(line)
+                if match is not None:
+                    break
+            else:
+                raise Refusal(f"changed: cm merge: unrecognised line: {line}")
+            path = match.group(1)[1:]
+            parts = path.split("/")
+            if parts[0] == "packs" and len(parts) > 2 and not parts[1].isascii():
+                raise Refusal(f"changed: cm merge: non-ASCII name: {path}")
+            changes.append((status, path))
+        return changes
+
+    def moved_on_main(self, main, branch):
+        raise Refusal("read: no read of the target's changes on Plastic SCM")
 
     def summary(self, commit):
         lines = cm_lines(self._cm("pin", "find", "changeset", f"where changesetid={commit}",
@@ -960,6 +1227,90 @@ class PlasticBackend:
             raise Refusal(f"pin: cm find: unrecognised line: "
                           f"{lines[0] if lines else 'no output'}")
         return f"cs:{commit} {lines[0][len(commit) + 1:]}"
+
+    def _handoffs_at(self, step, commit):
+        lines = cm_lines(self._cm(step, "ls", "/memory/handoffs",
+                                  f"--tree=cs:{commit}@rep:{self._spec()}", "-R",
+                                  "--format={path}|{type}"))
+        names = []
+        for line in lines:
+            path, separator, kind = line.rpartition("|")
+            if not separator or not path.startswith("/"):
+                raise Refusal(f"{step}: cm ls: unrecognised line: {line}")
+            if kind != "dir":
+                names.append(path[1:])
+        return names
+
+    def held_in(self, commit, paths):
+        if not paths:
+            return set()
+        try:
+            names = self._handoffs_at("read", commit)
+        except Refusal as error:
+            if str(error) != NO_HANDOFFS:
+                raise
+            names = []
+        held = {os.path.normcase(name) for name in names}
+        return {path for path in paths
+                if not path.isascii() or os.path.normcase(path) in held}
+
+    def remove_in(self, paths, message):
+        for path in paths:
+            if not path.isascii():
+                raise RemovalHalted(f"check-in: {path}: non-ASCII name")
+        comments = os.path.abspath(message)
+        if not os.path.isfile(comments):
+            raise RemovalHalted(f"check-in: no comments file at {comments}")
+        try:
+            n = self.head()
+        except Exception as error:
+            raise RemovalHalted(str(error)) from error
+        folder = self._path("memory/handoffs")
+        try:
+            for path in paths:
+                (self.root / path).unlink()
+            left = [path for path in paths if os.path.lexists(self.root / path)]
+            if left:
+                raise Refusal(f"check-in: unlink left {' '.join(left)}")
+            if not listed_briefs(self.root):
+                for directory, _names, _files in os.walk(folder, topdown=False):
+                    os.rmdir(directory)
+            self._cm("check-in", "ci", folder, "--all", f"-commentsfile={comments}")
+        except Exception as error:
+            cause = str(error) if isinstance(error, Refusal) else f"check-in: {error}"
+            try:
+                moved = self.head() != n
+            except Exception as failure:
+                raise RemovalHalted(f"{cause}; head unread: {failure}", None) from error
+            if moved:
+                raise
+            try:
+                self._cm("check-in", "undo", folder,
+                         *(["-R"] if os.path.lexists(folder) else []))
+                _n, kinds = self._status()
+            except Exception as failure:
+                raise RemovalHalted(f"{cause}; not undone: {failure}", False) from error
+            mark = os.path.normcase(folder)
+            if any(key == mark or key.startswith(mark + os.sep) for key in kinds):
+                raise RemovalHalted(f"{cause}; not undone: {folder} still pending",
+                                    False) from error
+            raise RemovalHalted(cause) from error
+
+    def deleted(self, commit):
+        paths = []
+        for item, status in self._log_items(commit):
+            if status != "D":
+                continue
+            if item == "/memory/handoffs":
+                paths += self._handoffs_at("pin", self.parent(commit))
+            else:
+                paths.append(item[1:])
+        return paths
+
+    def way_back(self, base):
+        return (f'cm cat "serverpath:/memory/handoffs/<name>#cs:{base}@rep:{self._spec()}" '
+                f"--file=<target>\n"
+                f"<name> is written with /; <target> is the file to write it to.")
 
 
 def vc_system_in(text):
@@ -972,14 +1323,20 @@ def vc_system_in(text):
     return None
 
 
-def backend_for(root):
+def binding_texts(root):
     for path in sorted((root / ".claude" / "bindings").glob("*.md")):
         if not path.is_file():
             continue
         try:
-            value = vc_system_in(read_lf(path))
+            text = read_lf(path)
         except (OSError, UnicodeDecodeError) as error:
             raise Refusal(f"read: cannot read {path}: {error}") from None
+        yield text
+
+
+def backend_for(root):
+    for text in binding_texts(root):
+        value = vc_system_in(text)
         if value is None:
             continue
         if re.match(r"Plastic SCM", value, re.IGNORECASE):
@@ -989,6 +1346,167 @@ def backend_for(root):
         raise Refusal(f"read: the vc binding's System names neither git nor Plastic SCM: "
                       f"{value}")
     return GitBackend(root)
+
+
+def check_top_level(backend):
+    if not isinstance(backend, GitBackend):
+        return
+    root = os.path.abspath(backend.root)
+    try:
+        top = backend._run("read", "rev-parse",
+                           "--show-toplevel").decode("utf-8", "replace").strip()
+    except Refusal as refusal:
+        if str(refusal) == "read: git not found":
+            raise
+        top = ""
+    if not top or normalise_path(os.path.realpath(top)) != normalise_path(os.path.realpath(root)):
+        raise Refusal(f"read: {root} is not under version control")
+
+
+def version_triple(text):
+    if isinstance(text, str) and re.fullmatch(r"\d+\.\d+\.\d+", text):
+        return tuple(int(part) for part in text.split("."))
+    return None
+
+
+def pack_version(data):
+    try:
+        lines = data.decode("utf-8").replace("\r\n", "\n").split("\n")
+    except UnicodeDecodeError:
+        return None, "not UTF-8"
+    if lines[0] != "---" or "---" not in lines[1:]:
+        return None, "no frontmatter"
+    for line in lines[1:lines.index("---", 1)]:
+        if line.startswith("version:"):
+            value = line[len("version:"):].strip()
+            triple = version_triple(value)
+            return (triple, value) if triple else (None, f"malformed version: {value}")
+    return None, "no version line"
+
+
+def release_class_in(text):
+    section = False
+    for line in text.split("\n"):
+        if line.startswith("## "):
+            section = line.rstrip() == "## trees"
+        elif section and line.startswith(RELEASE_FILES_PREFIX):
+            value = line[len(RELEASE_FILES_PREFIX):].strip()
+            span = SPAN.search(value)
+            if value.casefold().startswith(UNBOUND_VALUES) or span is None:
+                return False
+            named = span.group(1).strip().casefold()
+            return bool(named) and named not in UNBOUND_VALUES
+    return False
+
+
+def has_release_class(root):
+    for text in binding_texts(root):
+        if release_class_in(text):
+            return True
+    return False
+
+
+def changed_packs(root, changes):
+    statuses = {path: status for status, path in changes}
+    packs = {}
+    for path in statuses:
+        parts = path.split("/")
+        if parts[0] == "core" and len(parts) > 1:
+            packs["core"] = "core/PACK.md"
+        elif parts[0] == "packs" and len(parts) > 2:
+            packs[parts[1]] = f"packs/{parts[1]}/PACK.md"
+    return [(name, path, statuses.get(path)) for name, path in sorted(packs.items())
+            if path in statuses or (root / path).is_file()]
+
+
+def version_check(root, branch, main):
+    if not has_release_class(root):
+        print("version-check: PASS — nothing to check: no release class")
+        return 0
+    if not ((root / "core").is_dir() or (root / "packs").is_dir()):
+        print("version-check: PASS — nothing to check: no pack sources")
+        return 0
+    backend = backend_for(root)
+    main = backend.main_name(main)
+    branch = backend.main_name(branch)
+    if branch == main:
+        raise Refusal(f"read: --branch {branch} is the main branch")
+    branch_tip = backend.tip(branch)
+    main_tip = backend.tip(main)
+    passes, failures = [], []
+    for name, path, status in changed_packs(root, backend.changed_from_main(main, branch)):
+        if status == "D":
+            passes.append(f"{name}: removed, not checked")
+            continue
+        ours, our_text = pack_version(backend.blob(branch_tip, path))
+        theirs, their_text = (None, "none") if status == "A" else pack_version(
+            backend.blob(main_tip, path))
+        if ours is None:
+            failures.append(f"FAIL {name}: unreadable on branch: {our_text}")
+        elif status == "A":
+            passes.append(f"{name}: branch {our_text}, main {their_text}")
+        elif theirs is None:
+            failures.append(f"FAIL {name}: unreadable on main: {their_text}")
+        elif ours > theirs:
+            passes.append(f"{name}: branch {our_text}, main {their_text}")
+        else:
+            case = "tie" if ours == theirs else "lower"
+            failures.append(f"FAIL {name}: branch {our_text}, main {their_text}: {case}")
+    if failures:
+        print("\n".join(failures + ["version-check: FAIL"]))
+        return 1
+    print("version-check: PASS — " + ("; ".join(passes) or "nothing to check: no pack changed"))
+    return 0
+
+
+def outside_memory(changes):
+    return [(status, path) for status, path in changes if not path.startswith("memory/")]
+
+
+def level_lines(moved, changes, texts):
+    changed = {path for _, path in changes}
+    stems = {}
+    for path in changed | {path for _, path in moved}:
+        stem = PurePosixPath(path).stem
+        stems[stem] = stems.get(stem, 0) + 1
+    touches, calls, others = [], [], []
+    for status, path in sorted(moved, key=lambda change: change[1]):
+        if path in changed:
+            touches.append(f"touches {status} {path}")
+            continue
+        pure = PurePosixPath(path)
+        terms = [path, pure.name] + ([pure.stem] if stems[pure.stem] == 1 else [])
+        named = re.compile(r"(?<![\w-])(?:" + "|".join(re.escape(term) for term in terms)
+                           + r")(?![\w-])")
+        files = sorted(file for file, text in texts.items() if named.search(text))
+        if files:
+            calls.append(f"calls {status} {path} <- {', '.join(files)}")
+        else:
+            others.append(f"other {status} {path}")
+    return touches, calls, others
+
+
+def level_check(root, branch, main):
+    backend = backend_for(root)
+    main = backend.main_name(main)
+    branch = backend.main_name(branch)
+    if branch == main:
+        raise Refusal(f"read: --branch {branch} is the target")
+    base, tip, moved = backend.moved_on_main(main, branch)
+    moved = outside_memory(moved)
+    if not moved:
+        print(f"level-check: PASS — level with {main}, memory/ set aside")
+        return 0
+    changes = outside_memory(backend.changed_from_main(main, branch))
+    branch_tip = backend.tip(branch)
+    links = backend.gitlinks(branch_tip)
+    texts = {path: backend.blob(branch_tip, path).decode("utf-8", "replace")
+             for status, path in changes if status != "D" and path not in links}
+    touches, calls, others = level_lines(moved, changes, texts)
+    print("\n".join(touches + calls + others + [
+        f"level-check: FAIL — behind {main}: paths {len(moved)}; touches {len(touches)}; "
+        f"calls {len(calls)}; base {base}; tip {tip}"]))
+    return 1
 
 
 class HubLock:
@@ -1239,6 +1757,11 @@ def rerun_line(args):
             words.append("--next-free")
         for kind, values in args.edits:
             words += edit_words(kind, values)
+    if args.command == "sweep-handoffs":
+        if args.main is not None:
+            words += ["--main", args.main]
+        for name in args.only:
+            words += ["--only", name]
     return "re-run: " + quoted(words)
 
 
@@ -1265,6 +1788,7 @@ def restore(backend, lock, paths, snapshot, made_dir, cause):
             if snapshot[path] is None:
                 (root / path).unlink(missing_ok=True)
             else:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
                 (root / path).write_bytes(snapshot[path])
         except Exception as error:
             failed[path] = str(error)
@@ -1342,6 +1866,86 @@ def land(backend, lock, base, paths, expected, message, snapshot, made_dir=False
     return summary
 
 
+def removal_halted(backend, lock, paths, snapshot, error):
+    root = backend.root
+    cause = str(error)
+    if error.undone is None:
+        raise held(lock, root, cause, "unexpected", None, paths) from error
+    back = error.undone
+    if back:
+        try:
+            back = all(raw_bytes(root / path) == snapshot[path] for path in paths)
+        except OSError:
+            back = False
+    if back:
+        restore(backend, lock, [], {}, False, cause)
+    for path in paths:
+        try:
+            if snapshot[path] is not None:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_bytes(snapshot[path])
+        except OSError:
+            pass
+    raise held(lock, root, f"{cause}; restore failed", "restore-failed", None, paths) from error
+
+
+def land_removal(backend, lock, base, paths, message, snapshot):
+    root = backend.root
+    try:
+        backend.remove_in(paths, message)
+    except RemovalHalted as error:
+        removal_halted(backend, lock, paths, snapshot, error)
+    except Exception as error:
+        cause = str(error) if isinstance(error, Refusal) else f"check-in: {error}"
+        try:
+            current = backend.head()
+        except Exception as failure:
+            raise held(lock, root, cause, "unexpected", None, paths) from failure
+        if current == base:
+            restore(backend, lock, paths, snapshot, False, cause)
+    new = None
+    try:
+        new = backend.head()
+        if backend.parent(new) != base:
+            raise held(lock, root, f"pin: the parent of {new} is not {base}",
+                       "pin-mismatch", new, paths)
+        removed = {os.path.normcase(path): path for path in paths}
+        gone = backend.deleted(new)
+        listed = backend.changed(new)
+        changed = {os.path.normcase(path): path for path in listed}
+        difference = sorted({**removed, **changed}[key] for key in removed.keys() ^ changed.keys())
+        if difference:
+            raise held(lock, root, f"pin: {new} changes {' '.join(difference)}, "
+                       f"not the paths removed", "pin-mismatch", new, difference)
+        deleted = {os.path.normcase(path): path for path in gone}
+        difference = sorted({**removed, **deleted}[key] for key in removed.keys() ^ deleted.keys())
+        if difference:
+            raise held(lock, root, f"pin: {new} does not delete just the paths removed: "
+                       f"{' '.join(difference)}", "pin-mismatch", new, difference)
+        summary = backend.summary(new)
+        if not summary.partition(" ")[2].strip():
+            raise held(lock, root, f"pin: {new} has an empty comment, so no way back",
+                       "pin-mismatch", new, paths)
+        lock.release_own()
+    except Held:
+        raise
+    except Exception as error:
+        raise held(lock, root, str(error), "unexpected", new, paths) from error
+    return summary
+
+
+def refuse_dirty(backend, root):
+    dirty = backend.dirty()
+    if dirty:
+        message = f"read: not clean: {' '.join(dirty)}"
+        stray = [path for path in dirty if path.startswith("memory/")]
+        if stray:
+            raise Stray(message, f"stray: {' '.join(stray)} changed outside hub.py "
+                        f"write; clear: {clear_command(root)}, then its "
+                        f"--check-in on the human's word")
+        raise Refusal(message)
+
+
 def hub_write(args):
     backend = backend_for(args.root)
     args.main = backend.main_name(args.main)
@@ -1393,15 +1997,7 @@ def hub_write(args):
         branch = backend.branch()
         if branch != args.main:
             raise Refusal(f"read: on branch {branch or 'detached HEAD'}, not {args.main}")
-        dirty = backend.dirty()
-        if dirty:
-            message = f"read: not clean: {' '.join(dirty)}"
-            stray = [path for path in dirty if path.startswith("memory/")]
-            if stray:
-                raise Stray(message, f"stray: {' '.join(stray)} changed outside hub.py "
-                            f"write; clear: {clear_command(args.root)}, then its "
-                            f"--check-in on the human's word")
-            raise Refusal(message)
+        refuse_dirty(backend, args.root)
         base = backend.head()
         edits, placed, cited = plan_edits(args.root, resolved, args.day,
                                           datetime.date.today(), args.next_free)
@@ -1444,6 +2040,58 @@ def hub_write(args):
     if args.predecessor and ident == "none":
         print("predecessor: none")
     return 0
+
+
+def mark_target(message):
+    try:
+        resolved = Path(message).resolve()
+        parent = resolved.parent
+        if not parent.is_dir():
+            return None
+        if parent.name.casefold() == ".scratch":
+            print(f"mark: {message} lies directly in .scratch/; no mark written",
+                  file=sys.stderr)
+            return None
+        if any(part.casefold() == ".scratch" for part in parent.parts):
+            return parent / f"{resolved.name}{MARK_SUFFIX}"
+        return None
+    except Exception as error:
+        print(f"mark: {error}", file=sys.stderr)
+        return None
+
+
+def write_mark(target, text):
+    if target is None:
+        return
+    try:
+        write_lf(target, text)
+    except Exception as error:
+        print(f"mark: {target}: {error}", file=sys.stderr)
+
+
+def failed_mark(args, state):
+    if getattr(args, "day", None) is None and args.date is None:
+        args.day = parse_day(None)
+    try:
+        return f"{state}\n{rerun_line(args)}\n"
+    except Exception as error:
+        print(f"mark: re-run line: {error}", file=sys.stderr)
+        return f"{state}\n"
+
+
+def marked_write(args):
+    target = mark_target(args.message)
+    write_mark(target, "running\n")
+    try:
+        code = hub_write(args)
+    except Held:
+        write_mark(target, failed_mark(args, "held"))
+        raise
+    except Refusal:
+        write_mark(target, failed_mark(args, "refused"))
+        raise
+    write_mark(target, f"{MARK_LANDED}\n")
+    return code
 
 
 def hub_clear(args):
@@ -1531,29 +2179,243 @@ def hub_clear(args):
             Path(message).unlink(missing_ok=True)
 
 
+def mark_landed(path):
+    try:
+        return read_lf(path).split("\n", 1)[0] == MARK_LANDED
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def mark_pending(directory):
+    stack = [directory]
+    while stack:
+        with os.scandir(stack.pop()) as listing:
+            for entry in listing:
+                if entry.is_symlink() or entry.is_junction():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(entry.path)
+                elif entry.name.endswith(MARK_SUFFIX) and not mark_landed(Path(entry.path)):
+                    return True
+    return False
+
+
+def clear_entry(entry):
+    failed = []
+
+    def collect(_func, path, error):
+        if isinstance(error, FileNotFoundError):
+            return
+        try:
+            info = os.lstat(path)
+            if (stat.S_ISREG(info.st_mode)
+                    and getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_READONLY):
+                os.chmod(path, stat.S_IWRITE)
+                os.unlink(path)
+                return
+        except OSError as failure:
+            error = failure
+        if any(Path(held).is_relative_to(path) for held, _ in failed):
+            return
+        failed.append((path, error))
+
+    if not (entry.is_symlink() or entry.is_junction()) and entry.is_dir(follow_symlinks=False):
+        try:
+            if mark_pending(entry.path):
+                print(f"kept: {entry.path}")
+                return True
+        except OSError as error:
+            print(f"not removed: {entry.path}: cannot list {error.filename}: {error.strerror}",
+                  file=sys.stderr)
+            return False
+        shutil.rmtree(entry.path, onexc=collect)
+    else:
+        try:
+            os.unlink(entry.path)
+        except OSError as error:
+            collect(os.unlink, entry.path, error)
+    for path, error in failed:
+        print(f"not removed: {path}: {error.strerror or error}", file=sys.stderr)
+    return not failed
+
+
+def plain_name(name):
+    return bool(name) and name not in (".", "..") and not set(name) & set("/\\:")
+
+
+def scratch_clear(root, keep):
+    for name in keep:
+        if not plain_name(name):
+            raise Refusal(f"--keep {name!r}: not a plain name")
+    if not os.path.isdir(root):
+        raise Refusal(f"--root {root} is not a directory")
+    scratch = root / ".scratch"
+    if os.path.islink(scratch) or os.path.isjunction(scratch):
+        raise Refusal(f"{scratch} is a link or junction")
+    if not os.path.lexists(scratch):
+        return 0
+    if not os.path.isdir(scratch):
+        raise Refusal(f"{scratch} is not a directory")
+    try:
+        with os.scandir(scratch) as listing:
+            entries = sorted(listing, key=lambda entry: entry.name.casefold())
+    except OSError as error:
+        raise Refusal(f"cannot list {scratch}: {error.strerror}") from None
+    kept = {name.casefold(): name for name in keep}
+    for entry in entries:
+        name = kept.get(entry.name.casefold())
+        if name is not None and (entry.is_symlink() or entry.is_junction()
+                                 or entry.is_dir(follow_symlinks=False)):
+            raise Refusal(f"--keep {name!r}: {entry.path} is not a file")
+    code = 0
+    for entry in entries:
+        if entry.name.casefold() not in kept and not clear_entry(entry):
+            code = 1
+    return code
+
+
+def check_ask_rule(root):
+    try:
+        document = json.loads(read_lf(root / ".claude" / "settings.json"))
+    except (OSError, ValueError) as error:
+        raise Refusal(f"read: cannot read .claude/settings.json: {error}; "
+                      f"upgrade this project first") from None
+    permissions = document.get("permissions") if isinstance(document, dict) else None
+    ask = permissions.get("ask") if isinstance(permissions, dict) else None
+    if not isinstance(ask, list) or not any(isinstance(rule, str)
+                                            and SWEEP_ASK_RULE.fullmatch(rule) for rule in ask):
+        raise Refusal("read: .claude/settings.json has no permissions.ask rule naming hub.py "
+                      "sweep-handoffs; upgrade this project first")
+
+
+def listed_briefs(root):
+    folder = root / "memory" / "handoffs"
+    if os.path.islink(folder) or os.path.isjunction(folder):
+        raise Refusal("read: memory/handoffs is a link or junction")
+    if not os.path.lexists(folder):
+        return []
+    paths = []
+    stack = [folder]
+    try:
+        while stack:
+            with os.scandir(stack.pop()) as listing:
+                for entry in listing:
+                    if (not (entry.is_symlink() or entry.is_junction())
+                            and entry.is_dir(follow_symlinks=False)):
+                        stack.append(entry.path)
+                    else:
+                        paths.append(Path(entry.path).relative_to(root).as_posix())
+    except OSError as error:
+        raise Refusal(f"read: cannot list memory/handoffs: {error.strerror}") from None
+    return sorted(paths, key=str.casefold)
+
+
+def sweep_handoffs(args):
+    backend = backend_for(args.root)
+    args.main = backend.main_name(args.main)
+    for name in args.only:
+        if not plain_name(name):
+            raise Correctable(f"input: --only {name!r}: not a plain name",
+                              quoted(["--only", name]))
+    check_top_level(backend)
+    lock = HubLock(backend)
+    check_ask_rule(args.root)
+    branch = backend.branch()
+    if branch != args.main:
+        raise Refusal(f"read: on branch {branch or 'detached HEAD'}, not {args.main}")
+    paths = listed_briefs(args.root)
+    absent = []
+    if args.only:
+        listed = {os.path.normcase(path) for path in paths}
+        wanted = {os.path.normcase(f"memory/handoffs/{name}") for name in args.only}
+        paths = [path for path in paths if os.path.normcase(path) in wanted]
+        absent = [name for name in dict.fromkeys(args.only)
+                  if os.path.normcase(f"memory/handoffs/{name}") not in listed]
+    held = backend.held_in(backend.head(), paths)
+    lock.take("sweep-handoffs", LOCK_WAIT)
+    message = None
+    try:
+        try:
+            branch = backend.branch()
+            if branch != args.main:
+                raise Refusal(f"read: on branch {branch or 'detached HEAD'}, not {args.main}")
+            cited = cited_briefs(args.root, paths)
+            kept = [path for path in paths if path in cited]
+            removable = [path for path in paths if path not in cited]
+            if removable:
+                unheld = [path for path in removable if path not in held]
+                if unheld:
+                    raise Refusal(f"read: no commit holds {' '.join(unheld)}, so the sweep could "
+                                  f"not bring them back: clear --check-in, or delete by hand")
+                for path in removable:
+                    if os.path.islink(args.root / path) or os.path.isjunction(args.root / path):
+                        raise Refusal(f"read: {path} is a link or junction, which a failed sweep "
+                                      f"could not restore: delete it by hand, then clear "
+                                      f"--check-in")
+                refuse_dirty(backend, args.root)
+                base = backend.head()
+                try:
+                    snapshot = {path: raw_bytes(args.root / path) for path in removable}
+                except OSError as error:
+                    raise Refusal(f"read: {error}") from None
+                descriptor, message = tempfile.mkstemp(prefix="hub-sweep-", suffix=".txt")
+                with os.fdopen(descriptor, "wb") as handle:
+                    handle.write((f"hub.py sweep-handoffs: {len(removable)} removed from "
+                                  f"memory/handoffs/\n\n"
+                                  f"To read a removed file back, <name> being its path under "
+                                  f"memory/handoffs/:\n"
+                                  f"{backend.way_back(base)}\n").encode("utf-8",
+                                                                        "backslashreplace"))
+        except Exception as error:
+            try:
+                lock.release_own()
+            except Refusal as failure:
+                raise Refusal(f"{error}; {failure}") from error
+            raise
+        if removable:
+            print(land_removal(backend, lock, base, removable, message, snapshot))
+        else:
+            lock.release_own()
+            print("nothing to do")
+        for path in kept:
+            print(f"kept: {path}")
+        for name in absent:
+            print(f"not listed: memory/handoffs/{name}")
+        return 0
+    finally:
+        if message is not None:
+            Path(message).unlink(missing_ok=True)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         prog="hub.py",
-        description="The hub's fragile manual steps as eleven commands: status set, status line, "
-                    "status migrate, note append, commit, sessions-at, predecessor, lock take, "
-                    "lock release, write and clear. "
+        description="The hub's fragile manual steps as fifteen commands: status set, status line, "
+                    "status migrate, note append, commit, sessions-at, predecessor, "
+                    "version-check, level-check, lock take, lock release, write, clear, "
+                    "scratch-clear and sweep-handoffs. "
                     "Write the hub's memory files as LF bytes, commit named paths under "
                     "memory/ alone, list the running sessions at a tree, print a "
                     "handed-off session's case, take or release the hub's lock around a "
                     "merge, make one hub write under the lock as one pinned commit, and "
-                    "show, release or check in a held or dirty hub with clear. "
+                    "show, release or check in a held or dirty hub with clear, empty a "
+                    "root's .scratch/ with scratch-clear, and delete old briefs under "
+                    "memory/handoffs/ with sweep-handoffs. "
                     "This is the base script that runs version-control and bound commands "
                     "(git, cm, the hub's bound Clean read and the bound List command); "
                     "harness.py runs one command, doctor's read-only git check-ignore. Each "
                     "invocation is one command, so a permission allow rule can match it. "
-                    "A refusal prints one line on stderr, exits 1 and leaves nothing written; "
-                    "write and lock take add a re-run line, write prints, before its re-run "
-                    "line, a correct: line naming the argument to correct where its own input "
-                    "or edit is refused, and write and clear exit 3 when they hold the lock on "
-                    "their own failure, printing a clear: line.")
+                    "A refusal prints one line on stderr, exits 1 and leaves the hub's memory/ "
+                    "unwritten; "
+                    "write, sweep-handoffs and lock take add a re-run line, write and "
+                    "sweep-handoffs print, before the re-run line, a correct: line naming the "
+                    "argument to correct where their own input or edit is refused, and write, "
+                    "sweep-handoffs and clear exit 3 when they hold the lock on their own "
+                    "failure, printing a clear: line.")
     rooted = argparse.ArgumentParser(add_help=False)
     rooted.add_argument("--root", type=Path, default=Path.cwd(),
-                        help="the checkout whose memory/ is read and written "
+                        help="the checkout whose memory/ is read and written, or whose "
+                             ".scratch/ scratch-clear empties "
                              "(default: the current working directory)")
     commands = parser.add_subparsers(dest="command", required=True)
     status = commands.add_parser(
@@ -1647,11 +2509,17 @@ def main(argv=None):
     reader = commands.add_parser(
         "predecessor", parents=[rooted],
         help="print the case of the handed-off session SESSION_ID at TREE: gone, elsewhere, "
-             "alone, no-id or stop",
+             "alone, no-id, stop or children",
         description="predecessor TREE SESSION_ID prints the case of the session SESSION_ID at "
-                    "TREE from the same list: gone, elsewhere <cwd>, alone, no-id or stop <id>.")
+                    "TREE from the same list: gone, elsewhere <cwd>, alone, no-id, stop <id> or "
+                    "children <pid> <name>, ..., the last where a child is still live when "
+                    "--wait passes.")
     reader.add_argument("tree", help="the working tree the session was handed off in")
     reader.add_argument("session_id", help="the predecessor's full session id")
+    reader.add_argument("--wait", type=float, default=CHILD_WAIT, metavar="SECONDS",
+                        help="while a child process of the stop case's session is live, "
+                             f"re-read the list and the children every {WAIT_POLL}s for at "
+                             f"most SECONDS (default: {CHILD_WAIT}); 0 reads once")
     locker = commands.add_parser(
         "lock", help="take or release the hub's lock around a merge",
         description="lock take takes the hub's lock file in the repository's common git "
@@ -1702,7 +2570,10 @@ def main(argv=None):
                     "reserved (STATUS.md, a dated YYYY-MM-DD.md, the --append targets), and "
                     "under it an existing target or a name given twice. --brief refuses, "
                     "before the lock, a name not of the form YYYY-MM-DD-<slug>.md, its "
-                    "--next-free suffix keeping that form.")
+                    "--next-free suffix keeping that form. Beside a --message file under "
+                    ".scratch/, at any depth, it writes <message file>.hub-write: running, "
+                    "then landed, refused or held, the last two with the re-run: line second; "
+                    "directly in .scratch/ it says so on a mark: line and writes none.")
     writer.add_argument("--message", required=True, metavar="FILE",
                         help="the commit message file, passed to git as is, save each "
                              "<brief> token filled as --brief says and each <<brief>> "
@@ -1768,6 +2639,94 @@ def main(argv=None):
     clearer.add_argument("--main", default=None, metavar="BRANCH",
                          help="the branch the hub must be on for --check-in "
                               "(default: master on git, main on Plastic SCM)")
+    scratcher = commands.add_parser(
+        "scratch-clear", parents=[rooted],
+        help="remove each entry under the root's .scratch/ but a --keep file and a directory "
+             "holding a mark not landed",
+        description="scratch-clear [--keep NAME]... removes each entry directly under "
+                    "<root>/.scratch/, in order of its casefolded name, leaving .scratch/ "
+                    "itself; it takes no lock and reads no memory/. An entry --keep names stays, "
+                    "with no line. A link or junction is unlinked, dangling too, never walked. "
+                    "A directory holding, at any depth and never through a link or junction, a "
+                    "<message file>.hub-write whose first line is not landed stays whole, an "
+                    "unreadable one counting as not landed, and kept: <path> goes to stdout, "
+                    "once for that directory; a directory with no mark, or only landed marks, "
+                    "is removed. A directory it cannot list stays whole, with not removed: "
+                    "<path>: cannot list <directory>: <reason> on stderr. A read-only file is "
+                    "made writable and removed. A path that cannot be removed gets one not "
+                    "removed: <path>: <reason> line on stderr, none for the parents it holds, "
+                    "and the next entry follows. It exits 1 on any not removed: line, else 0, "
+                    "and a missing .scratch/ is no error and prints nothing. Before any "
+                    "removal it refuses, on one line on stderr and exit 1, a --keep empty, "
+                    "holding /, \\ or :, or . or .., a --root that is no directory, a .scratch "
+                    "that is a link, a junction, dangling too, or a file, a .scratch it cannot "
+                    "list, and a --keep naming a directory, link or junction.")
+    scratcher.add_argument("--keep", action="append", default=[], metavar="NAME",
+                           help="a file directly under .scratch/ to leave, by its whole name, "
+                                "casefolded; repeatable; matching nothing has no effect")
+    sweeper = commands.add_parser(
+        "sweep-handoffs", parents=[rooted],
+        help="delete, as one pinned commit, the files under memory/handoffs/ that "
+             "memory/STATUS.md's ## Current does not cite",
+        description="py scripts/hub.py sweep-handoffs --root <hub> [--main BRANCH] "
+                    "[--only NAME]... A project's human runs it at its permission prompt, after "
+                    "that project's upgrade; with no ask rule it refuses and says to upgrade "
+                    "first. One commit deletes every file under memory/handoffs/ that "
+                    "memory/STATUS.md's ## Current does not cite, or with --only those plain "
+                    "names directly under the folder, less any cited; the commit's message "
+                    "gives the read that brings a file back. A file no commit holds, or a root "
+                    "with no version control, stops the run with nothing removed. It prints "
+                    "the commit's short hash and subject, or on Plastic SCM cs:<n> and the "
+                    "comment's first line, or nothing to do, then kept: <path> "
+                    "per cited file and not listed: <path> per --only name matching nothing, "
+                    "on stdout, and exits 0. A refusal exits 1 with a re-run: line, and a "
+                    "correct: line for a bad --only; holding the lock on its own failure, it "
+                    "exits 3 with a clear: line.")
+    sweeper.add_argument("--main", default=None, metavar="BRANCH",
+                         help="the branch the hub must be on "
+                              "(default: master on git, main on Plastic SCM)")
+    sweeper.add_argument("--only", action="append", default=[], metavar="NAME",
+                         help="a plain name directly under memory/handoffs/ to delete, leaving "
+                              "every other file; repeatable")
+    checker = commands.add_parser(
+        "version-check", parents=[rooted],
+        help="fail unless each pack the branch changed since its merge base with the main "
+             "branch has a version above the main branch's",
+        description="version-check --branch BRANCH [--main BRANCH] compares the version of each "
+                    "pack BRANCH changed since its merge base with the main branch, committed "
+                    "tips against each other, part by part as numbers; it takes no lock and "
+                    "writes nothing. A release-files slot naming no class, or no core/ or packs/ "
+                    "at --root, passes before any version-control read. A pass prints one "
+                    "version-check: PASS line and exits 0; a failure prints one FAIL line per "
+                    "failing pack, then version-check: FAIL, and exits 1; a failed read prints "
+                    "one refusal line on stderr, nothing on stdout, and exits 1.")
+    checker.add_argument("--branch", required=True, metavar="BRANCH",
+                         help="the branch to check, never the main branch")
+    checker.add_argument("--main", default=None, metavar="BRANCH",
+                         help="the branch to compare against "
+                              "(default: master on git, main on Plastic SCM)")
+    leveller = commands.add_parser(
+        "level-check", parents=[rooted],
+        help="fail unless the branch has every change the target has made since their merge "
+             "base, memory/ set aside",
+        description="level-check --branch BRANCH [--main BRANCH] lists what the target changed "
+                    "since its merge base with BRANCH, committed refs only, memory/ set aside "
+                    "on both sides; it takes no lock and writes nothing. Level prints one "
+                    "level-check: PASS line and exits 0. Behind prints one line per path, "
+                    "touches <status> <path> where BRANCH changed it too, calls <status> <path> "
+                    "<- <file>, <file> where a file BRANCH changed names it, by its path, its "
+                    "file name, or its stem where no other listed path shares it, other "
+                    "<status> <path> otherwise, in that order and sorted by path within each, "
+                    "then level-check: FAIL — behind <target>: paths <n>; touches <t>; calls "
+                    "<c>; base <base>; tip <tip>, and exits 1. A failed read prints one refusal "
+                    "line on stderr, nothing on stdout, and exits 1; a Plastic SCM binding "
+                    "always refuses.")
+    leveller.add_argument("--branch", required=True, metavar="BRANCH",
+                          help="the branch to check, never the target")
+    leveller.add_argument("--main", default=None, metavar="BRANCH",
+                          help="the target to compare against, any local branch: a re-lock "
+                               "passes the feature branch "
+                               "(default: master on git, main on Plastic SCM)")
     args = parser.parse_args(argv)
     if args.command == "write" and not args.edits:
         writer.error("at least one edit is required: --entry, --remove-entry, --section, "
@@ -1777,6 +2736,8 @@ def main(argv=None):
             lister.error("--wait and --since are given together or not at all")
         if args.wait is not None and args.vacant:
             lister.error("--wait takes no --vacant")
+    if args.command == "predecessor" and not 0 <= args.wait < float("inf"):
+        reader.error("--wait takes a finite SECONDS, 0 or more")
 
     try:
         if args.command == "status":
@@ -1790,21 +2751,29 @@ def main(argv=None):
         if args.command == "commit":
             return commit(args.root, args.message, args.paths)
         if args.command == "predecessor":
-            return predecessor(args.root, args.tree, args.session_id)
+            return predecessor(args.root, args.tree, args.session_id, args.wait)
         if args.command == "lock":
             if args.action == "take":
                 return lock_take(args.root)
             return lock_release(args.root)
         if args.command == "write":
-            return hub_write(args)
+            return marked_write(args)
         if args.command == "clear":
             return hub_clear(args)
+        if args.command == "scratch-clear":
+            return scratch_clear(args.root, args.keep)
+        if args.command == "version-check":
+            return version_check(args.root, args.branch, args.main)
+        if args.command == "level-check":
+            return level_check(args.root, args.branch, args.main)
+        if args.command == "sweep-handoffs":
+            return sweep_handoffs(args)
         if args.wait is not None:
             return sessions_new(args.root, args.tree, args.wait, args.since)
         return sessions_at(args.root, args.tree, args.vacant)
     except Held as held:
         print(f"hub.py {args.command}: {held}", file=sys.stderr)
-        if args.command == "write":
+        if args.command in ("write", "sweep-handoffs"):
             print(rerun_line(args), file=sys.stderr)
         return 3
     except Refusal as refusal:
@@ -1812,9 +2781,11 @@ def main(argv=None):
             print(f"hub.py lock {args.action}: {refusal}", file=sys.stderr)
         else:
             print(f"hub.py {args.command}: {refusal}", file=sys.stderr)
-        if args.command == "write" and isinstance(refusal, Correctable) and refusal.part:
+        if (args.command in ("write", "sweep-handoffs") and isinstance(refusal, Correctable)
+                and refusal.part):
             print(f"correct: {refusal.part}", file=sys.stderr)
-        if args.command == "write" or (args.command == "lock" and args.action == "take"):
+        if (args.command in ("write", "sweep-handoffs")
+                or (args.command == "lock" and args.action == "take")):
             print(rerun_line(args), file=sys.stderr)
         if isinstance(refusal, Stray):
             print(refusal.stray, file=sys.stderr)

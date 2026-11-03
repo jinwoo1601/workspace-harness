@@ -5,7 +5,7 @@ disable-model-invocation: true
 kind: execution
 status: active
 removal-date: null
-bindings: [product-docs, verification]
+bindings: [{product-docs: [Location, Layout]}, {verification: [Run from, Command 1, Failure rule, Prerequisites, Shell]}]
 ---
 
 # docs-review
@@ -24,8 +24,8 @@ Grammar polish, style preferences, and tone nits are out of scope unless they ac
 
 ## Bindings
 
-- `product-docs` (optional) — where the documentation under review lives and which layout it is in, so the docs under review are identified from the project rather than guessed. Absent → review exactly the paths the caller named, and say in the report that the docs' location was the caller's, not the project's.
-- `verification` (optional) — the command that actually runs, so a documented example can be checked by running it rather than by reading it. Absent, or `none` → every runnable-example check stays an inspection and is reported as such.
+- `product-docs` (optional) — *Location* for where the documentation under review lives and *Layout* for which layout it is in, so the docs under review are identified from the project rather than guessed. Absent → review exactly the paths the caller named, and say in the report that the docs' location was the caller's, not the project's.
+- `verification` (optional) — *Command 1* and any further `Command N` lines, run from *Run from* with *Prerequisites* met and read by *Failure rule*, so a documented example can be checked by running it rather than by reading it. Absent, or `none` → every runnable-example check stays an inspection and is reported as such.
 - No agent: this skill dispatches nothing. Every check below is performed in this session, against files read here.
 
 ## Before reviewing: set up the inputs
@@ -36,7 +36,7 @@ Accuracy review is the most valuable thing this skill does, and it requires the 
 - **Docs present, code missing** — ask for the code, or at minimum the specific files or modules the docs reference. If it cannot be provided, proceed but explicitly flag every accuracy check as "unverified" in the report rather than guessing.
 - **Docs reference code not in the provided source** — note as "unverifiable — file not provided" rather than assume it is wrong or skip silently.
 
-Which files are docs and which are code comes from the `product-docs` binding where it is bound; without it, from the paths the caller named. Docs are usually `.md`, `.mdx`, `.rst`, or text in a docs directory; code is everything else — read the repo layout if it is unclear.
+Which files are docs and which are code comes from the `product-docs` binding's *Location* and *Layout* slots where it is bound; without it, from the paths the caller named. Docs are usually `.md`, `.mdx`, `.rst`, or text in a docs directory; code is everything else — read the repo layout if it is unclear.
 
 ## Workflow
 
@@ -70,7 +70,7 @@ This is where the skill earns its keep. For every code-related claim, open the a
 - **Class structure** — attributes, methods, inheritance, visibility as described
 - **Behavior claims** — if docs say "returns `null` on failure" or "raises `TimeoutError` after 30s", confirm in code
 - **Error handling** — claimed exceptions, error codes, and status codes match what the code actually produces
-- **Code examples** — would they run as written? Imports present? Variables defined? No typos in symbol names? Output shown matches what the code would produce? Where the `verification` binding names a command, run it and report the result; where it does not, this check is an inspection and the report says so
+- **Code examples** — would they run as written? Imports present? Variables defined? No typos in symbol names? Output shown matches what the code would produce? Where the `verification` binding's *Command 1* and any further `Command N` lines name a command, run each from its *Run from*, with its *Prerequisites* met, and report the result by its *Failure rule*; where it does not, this check is an inspection and the report says so
 - **Installation and setup** — commands work, package names exist, version numbers are real
 - **Configuration** — field names, types, defaults, and required-ness match the actual config schema or code
 - **Defaults, limits, constants** — timeouts, max sizes, retry counts, rate limits match constants in code

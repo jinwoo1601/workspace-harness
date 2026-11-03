@@ -1,7 +1,7 @@
 ---
 name: codex
 kind: docs
-version: 0.9.0
+version: 0.11.0
 status: active
 removal-date: null
 description: The product-doc lane — the post-G2 reconciler for a wiki vault or a Documentation~ plus CHANGELOG layout, and the documentation review skill.

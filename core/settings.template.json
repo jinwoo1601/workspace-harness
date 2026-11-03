@@ -51,6 +51,7 @@
       "Bash(py scripts/hub.py sessions-at:*)",
       "Bash(py scripts/hub.py predecessor:*)",
       "Bash(py scripts/hub.py write:*)",
+      "Bash(py scripts/hub.py scratch-clear:*)",
       "Bash(claude agents:*)",
       "Bash(claude stop:*)",
       "Bash(claude --bg:*)",
@@ -73,6 +74,7 @@
       "Bash(sed -n * -i*)",
       "Bash(sed -n --in-place*)",
       "Bash(sed -n * --in-place*)",
+      "Bash(py scripts/hub.py sweep-handoffs:*)",
       "Bash(claude --settings*)",
       "Bash(claude *--settings*)",
       "Bash(claude --setting-sources*)",
@@ -91,6 +93,12 @@
         "matcher": "startup|resume|clear",
         "hooks": [
           { "type": "command", "command": "py \"${CLAUDE_PROJECT_DIR}/.claude/references/core/doctor-hook.py\" \"${CLAUDE_PROJECT_DIR}\"" }
+        ]
+      },
+      {
+        "matcher": "compact",
+        "hooks": [
+          { "type": "command", "command": "[ ! -f \"${CLAUDE_PROJECT_DIR}/.claude/harness.json\" ] && [ ! -f \"${CLAUDE_PROJECT_DIR}/.claude/references/core/context-bound-hook.py\" ] || py \"${CLAUDE_PROJECT_DIR}/.claude/references/core/context-bound-hook.py\" \"${CLAUDE_PROJECT_DIR}\" compact", "timeout": 5 }
         ]
       }
     ],
@@ -114,12 +122,6 @@
           { "type": "command", "if": "Bash(*rM*)", "command": "[ ! -f \"${CLAUDE_PROJECT_DIR}/.claude/harness.json\" ] && [ ! -f \"${CLAUDE_PROJECT_DIR}/.claude/references/core/rm-fence-hook.py\" ] || py \"${CLAUDE_PROJECT_DIR}/.claude/references/core/rm-fence-hook.py\" \"${CLAUDE_PROJECT_DIR}\"", "timeout": 10 },
           { "type": "command", "if": "Bash(*Rm*)", "command": "[ ! -f \"${CLAUDE_PROJECT_DIR}/.claude/harness.json\" ] && [ ! -f \"${CLAUDE_PROJECT_DIR}/.claude/references/core/rm-fence-hook.py\" ] || py \"${CLAUDE_PROJECT_DIR}/.claude/references/core/rm-fence-hook.py\" \"${CLAUDE_PROJECT_DIR}\"", "timeout": 10 },
           { "type": "command", "if": "Bash(*RM*)", "command": "[ ! -f \"${CLAUDE_PROJECT_DIR}/.claude/harness.json\" ] && [ ! -f \"${CLAUDE_PROJECT_DIR}/.claude/references/core/rm-fence-hook.py\" ] || py \"${CLAUDE_PROJECT_DIR}/.claude/references/core/rm-fence-hook.py\" \"${CLAUDE_PROJECT_DIR}\"", "timeout": 10 }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          { "type": "command", "if": "Bash(*--b*)", "command": "[ ! -f \"${CLAUDE_PROJECT_DIR}/.claude/harness.json\" ] && [ ! -f \"${CLAUDE_PROJECT_DIR}/.claude/references/core/write-guard-hook.py\" ] || py \"${CLAUDE_PROJECT_DIR}/.claude/references/core/write-guard-hook.py\" \"${CLAUDE_PROJECT_DIR}\"" }
         ]
       }
     ],

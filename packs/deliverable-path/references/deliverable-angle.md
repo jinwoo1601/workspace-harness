@@ -1,0 +1,3 @@
+### DLV — the deliverable against its requirements and outline
+Hunt where build 1 departs from its canon, the requirements doc and the outline: a beat met by nothing in the deliverable, reported at the outline's beat line, quoted, since every finding stands on a quoted line; content no beat holds; a part's intent missed; an acceptance check plainly failed; a requirements limit breached; a source misquoted, or a claim with no source; parts contradicting each other; and a file outside `deliverables/<feature>/`.
+Do NOT report: taste — how the deliverable reads, looks or paces — which is the human's to judge at iteration; nor the outline's own choices, which G1 approved.

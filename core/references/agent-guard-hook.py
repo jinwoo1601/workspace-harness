@@ -28,9 +28,12 @@ DISPATCH_REASON = ("this `Agent` call comes from a subagent (`agent_id` set); ag
 BRIEF_REASON = ("`{agent}`'s `tools:` in `.claude/agents/{agent}.md` include Write, Edit or "
                 "Bash, and this call's prompt names no existing brief. File the brief under "
                 "`.scratch/` as a `.md` file whose name contains `brief`, and name its path in "
-                "the prompt; only a read-only agent may take its brief inline "
-                "(`.claude/references/core/constitution-annex.md` `## Agent and skill "
+                "the prompt, in backticks if it holds a space, in its drive-letter form "
+                "or relative to the project root; only a read-only agent may take its brief "
+                "inline (`.claude/references/core/constitution-annex.md` `## Agent and skill "
                 "contracts`).")
+DRIVE_FORM = re.compile(r"/([A-Za-z])(?=/|$)")
+ANCHOR = re.compile(r"[A-Za-z]:[\\/]|[\\/]")
 
 
 def resolve_root(argv):
@@ -96,10 +99,22 @@ def writes(lines):
     return any(tool.strip() in ("Write", "Edit", "Bash") for tool in tools.split(","))
 
 
+def spaced_spans(prompt):
+    spans = []
+    for line in prompt.splitlines():
+        tokens = list(re.finditer(r"\S+", line))
+        for index, token in enumerate(tokens):
+            if not token.group().rstrip("`'\")]}>.,;:").endswith(".md"):
+                continue
+            spans.extend(line[earlier.start():token.end()] for earlier in tokens[:index]
+                         if ANCHOR.match(earlier.group().lstrip("`'\"([{<")))
+    return spans
+
+
 def prompt_candidates(prompt):
     texts = re.findall(r"`([^`]*)`", prompt) + re.findall(r'"([^"]*)"', prompt)
     return [text.lstrip("`'\"([{<").rstrip("`'\")]}>.,;:")
-            for text in texts + prompt.split()]
+            for text in texts + prompt.split() + spaced_spans(prompt)]
 
 
 def brief_path(text, root):
@@ -108,6 +123,9 @@ def brief_path(text, root):
     name = re.split(r"[/\\]", text)[-1]
     if not name.endswith(".md") or "brief" not in name.lower():
         return None
+    match = DRIVE_FORM.match(text) if os.name == "nt" else None
+    if match:
+        text = match.group(1).upper() + ":" + (text[match.end():] or "/")
     path = Path(text)
     if not path.is_absolute():
         path = root / path

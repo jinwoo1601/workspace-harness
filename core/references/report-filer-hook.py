@@ -6,6 +6,7 @@
 # =============================================================================
 
 import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -19,6 +20,7 @@ TRAILER_KEYS = ("criteria", "files", "verification")
 FULL_REPORT = "# Full report —"
 HANDBACK_TOOL = "SubagentHandback"
 UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
+DRIVE_FORM = re.compile(r"/([A-Za-z])(?=/|$)")
 REMEDY = ("end with the contract's report: first line `<STATUS> — <brief path>`, and the "
           "trailer (criteria; files; verification) — "
           "`.claude/references/core/brief-fields.md` `## The report (up)`")
@@ -57,12 +59,24 @@ def safe_name(value):
 
 
 def resolve_brief(line, root):
-    parts = DASH.split(line, maxsplit=2)
-    if len(parts) < 2:
+    matches = list(DASH.finditer(line))
+    if not matches:
         return None
-    target = parts[1].strip().strip("`'\"").strip()
+    start = matches[0].end()
+    for end in [match.start() for match in matches[1:]] + [len(line)]:
+        path = brief_target(line[start:end], root)
+        if path is not None:
+            return path
+    return None
+
+
+def brief_target(target, root):
+    target = target.strip().strip("`'\"").strip()
     if not target:
         return None
+    match = DRIVE_FORM.match(target) if os.name == "nt" else None
+    if match:
+        target = match.group(1).upper() + ":" + (target[match.end():] or "/")
     path = Path(target)
     if not path.is_absolute():
         path = root / path

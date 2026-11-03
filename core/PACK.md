@@ -1,7 +1,7 @@
 ---
 name: core
 kind: core
-version: 0.100.0
+version: 0.142.0
 status: active
 removal-date: null
 description: What every project gets regardless of domain — the gates, orientation, review, recon, and handoff machinery.
@@ -11,7 +11,7 @@ conflicts: []
 provides:
   agents: [architect, architect-reconcile, code-mapper, code-writer, compile-check, debugger, doc-extractor, doc-writer, finding-verifier, gate-preflight, plan-validator, researcher, review-angle]
   skills: [close-tree, g0-open, g1-lock, g2-accept, handoff, implement, orient, promote, review-cycle, upgrade]
-  references: [agent-guard-hook.py, angle-roster.md, architect-author.md, architect-plan.md, brief-fields.md, claude-code-cli.md, code-writer-brief.md, coding-conventions.md, constitution-annex.md, context-bound-hook.py, debug-brief.md, decision-brief.md, delegation-contract.md, doctor-hook.py, feature-lite.md, gate-close.md, gate-packet.md, hooks.md, implementation-rules.md, prose-invariants.md, report-filer-hook.py, review-brief.md, rm-fence-hook.py, ruling-form.md, stop-line-hook.py, tool-allowlist.md, trees-contract.md, verification-fallback.md, write-guard-hook.py]
+  references: [agent-guard-hook.py, angle-roster.md, architect-author.md, architect-plan.md, brief-fields.md, claude-code-cli.md, code-writer-brief.md, coding-conventions.md, constitution-annex.md, context-bound-hook.py, debug-brief.md, decision-brief.md, delegation-contract.md, doctor-hook.py, feature-lite.md, gate-close.md, gate-packet.md, hooks.md, implementation-rules.md, path-read.md, prose-invariants.md, report-filer-hook.py, review-brief.md, rm-fence-hook.py, ruling-form.md, stop-line-hook.py, tool-allowlist.md, trees-contract.md, verification-fallback.md, write-guard-hook.py]
   preflight-checks: []
   settings: settings.template.json
   automode: automode.template.md
@@ -34,6 +34,9 @@ bindings:
     file: bindings/process-docs.template.md
     required: true
     interview: "Where do this project's design docs and feature docs live — the design docs at a real location, `none` refused — what are the files called, and at which path is a phase's plan file written, and at most how many KB may an architecture doc's body, a plan file and a brief each hold, at which path pattern?"
+    revisit:
+      - slot: Prototype requirements
+        version: 0.140.0
   - key: product-docs
     file: bindings/product-docs.template.md
     required: false
@@ -42,6 +45,9 @@ bindings:
     file: bindings/vc.template.md
     required: true
     interview: "Which version-control system does this project use, and how are branches created, changes checked in, base revisions read, branches merged, the working tree recorded before an upgrade, and pull requests read, diffed and commented on?"
+    revisit:
+      - slot: Branch procedure
+        version: 0.140.0
   - key: verification
     file: bindings/verification.template.md
     required: true
@@ -49,15 +55,21 @@ bindings:
   - key: board
     file: bindings/board.template.md
     required: false
-    interview: "Does this project track cross-session state on a board — which, and how is it read — or is memory/STATUS.md the only state? And at most how many characters may one memory/STATUS.md line carry, or is there no cap? And at most how many KB may memory/STATUS.md hold, or is there no budget?"
+    interview: "Does this project track cross-session state on a board — which, and how is it read — or is memory/STATUS.md the only state? And at most how many characters may one memory/STATUS.md line carry, or is there no cap? And at most how many KB may memory/STATUS.md hold, or is there no budget? And at most how many bytes may one open branch's `## Current` entry hold, or is there no cap?"
   - key: trees
     file: bindings/trees.template.md
     required: false
     interview: "Does this project run branches in their own working trees — where the main checkout and the trees live and how trees are named, how a branch and its tree are cut, listed, read clean, caught up with the main branch and removed, how writer branches are named, whether writer trees are pooled, and which release files every branch changes because it is shipped, each with its resolution rule — or a single `none` where every branch runs in the one checkout?"
+    revisit:
+      - slot: Catch-up procedure
+        version: 0.137.0
   - key: session-launch
     file: bindings/session-launch.template.md
     required: false
-    interview: "Does the PM launch sessions itself — by which command a session is started in a given tree for a given branch with a one-line prompt, keeping its transcript and in the permission mode it runs in; under which name the hub session is opened and receives the launched sessions' reports; and by which commands the running sessions are listed and a finished one is stopped; how long a launch or a stop is waited on in that list before it is read as failed; and how long a stopped session may hold its tree's directory; past how many tokens of context a session hands off inside a phase, and by which command it reads its own context — or a single `none` where the human opens every session?"
+    interview: "Does the PM launch sessions itself — by which command a session is started in a given tree for a given branch with a one-line prompt, keeping its transcript and in the permission mode it runs in; under which name, written first and in backticks, the hub session is opened and receives the launched sessions' reports, and by which command, written after it, it is opened, that command carrying `--autocompact 250k` per launch; and by which commands the running sessions are listed and a finished one is stopped; how long a launch or a stop is waited on in that list before it is read as failed; and how long a stopped session may hold its tree's directory; past how many tokens of context a branch session hands off inside a phase, and by which command a session reads its own context — or a single `none` where the human opens every session?"
+    revisit:
+      - slot: Hub session name
+        version: 0.133.0
   - key: review
     file: bindings/review.template.md
     required: false

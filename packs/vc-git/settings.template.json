@@ -34,7 +34,8 @@
       "Bash(git check-ignore:*)",
       "Bash(git show-ref:*)",
       "Bash(git stash create:*)",
-      "Bash(git stash store:*)"
+      "Bash(git stash store:*)",
+      "Bash(git update-ref refs/harness/pre-upgrade/*)"
     ],
     "ask": [
       "Bash(git worktree remove --force:*)",
