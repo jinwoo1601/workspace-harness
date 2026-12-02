@@ -1,14 +1,14 @@
 ---
 name: close-tree
 description: "Watch a project's builds from its main checkout: a recurring tick, kept only while a build needs it, that revives a dead or stalled build, and the handling of a build's BUILDING, FINISHED or BLOCKED line. Use at the start of a main session, on 'watch the builds', on a message holding a BUILDING, FINISHED, BLOCKED or queued line, or when the tick fires."
-allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/revive.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/report.py":*)
+allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/revive.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/revive.py":*), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/report.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/report.py":*)
 ---
 
 # close-tree
 
 The main session is the session at the project's main checkout (kernel rule 8). It watches the builds and tells the human what landed and what is stuck. It never rules on a build's content and never verifies a build before it lands: each build has its own verdict and the landing's full check. Facts come from CLAUDE.md's Sessions section (the Memory slot) and Version control section (the Landing rule slot). A missing slot is asked for (kernel rule 9); with no human in the session, stop and name it.
 
-The steps run the plugin's calls, the scripts in `${CLAUDE_PLUGIN_ROOT}/scripts/` named by role. Look for them with Glob, never a shell listing. Run each as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/<role>.py" <arguments>`, in exactly that form, as a background command, and read its output when it ends: each can start a queued work's session and wait on its first turn. Where a call is not there, stop and name it with its role, such as `missing call: revive, the revive call`. Never do its step by hand.
+The steps run the plugin's calls, the scripts in `${CLAUDE_PLUGIN_ROOT}/scripts/` named by role. Look for them with Glob, never a shell listing. Run each as `py "${CLAUDE_PLUGIN_ROOT}/scripts/<role>.py" <arguments>` on Windows, or with `python3` in place of `py` elsewhere, in exactly that form, as a background command, and read its output when it ends: each can start a queued work's session and wait on its first turn. Where a call is not there, stop and name it with its role, such as `missing call: revive, the revive call`. Never do its step by hand.
 
 Each call does the rest of the event's mechanical steps itself: after a FINISHED it confirms or finds in a trail, it removes the landed trees, and it starts the project's queued works that have a place, oldest first, each with its own line; revive starts them on every tick. Relay to the human the lines a call printed, each as it stands, other than the `open` lines this skill handles; where it printed nothing, say nothing.
 

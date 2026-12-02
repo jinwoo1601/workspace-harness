@@ -1,5 +1,5 @@
 {
   "name": "harness-plastic",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Plastic SCM for the harness: the Plastic side of the harness plugin's version-control seam, a subagent guard on cm, a Plastic workspace per worktree request, a sweep of landed trees, and a landing call. The landing needs the harness plugin's landing lock, heavy-run cap and write call; the guard, the trees and the sweep need nothing else."
 }

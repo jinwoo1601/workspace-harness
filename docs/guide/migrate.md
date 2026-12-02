@@ -42,11 +42,11 @@ The archive is a zip written beside the project folder, outside it, named `<fold
 A git or Plastic project migrates in its own tree. Under the landing rule `local` it lands by the migrate call, with no hand merge and no hand edit of memory. Under `forge` the route ends at a pushed branch and an open pull request for the human to merge. From the main checkout, on its main branch and clean, run each step on your word. Under `forge`, before `tree`, bring the local main branch level with the forge's, so that the tree the check proves is the one the pull request starts from.
 
 ```sh
-python3 "<plugin root>/scripts/migrate.py" plan --project "<main checkout>" --answers <file>
-python3 "<plugin root>/scripts/migrate.py" tree --project "<main checkout>" --answers <file>
-python3 "<plugin root>/scripts/migrate.py" plan --project "<main checkout>/.claude/worktrees/harness-migration" --answers <file>
-python3 "<plugin root>/scripts/migrate.py" apply --project "<main checkout>/.claude/worktrees/harness-migration" --answers <file>
-python3 "<plugin root>/scripts/migrate.py" land --project "<main checkout>/.claude/worktrees/harness-migration"
+py "<plugin root>/scripts/migrate.py" plan --project "<main checkout>" --answers <file>
+py "<plugin root>/scripts/migrate.py" tree --project "<main checkout>" --answers <file>
+py "<plugin root>/scripts/migrate.py" plan --project "<main checkout>/.claude/worktrees/harness-migration" --answers <file>
+py "<plugin root>/scripts/migrate.py" apply --project "<main checkout>/.claude/worktrees/harness-migration" --answers <file>
+py "<plugin root>/scripts/migrate.py" land --project "<main checkout>/.claude/worktrees/harness-migration"
 ```
 
 The first plan, on the main checkout, shows the main branch as a blocker: the move is applied in the tree instead. A Plastic project runs the same steps, with the tree at `<Trees>/harness-migration` in place of `.claude/worktrees/harness-migration`.
@@ -57,7 +57,7 @@ The first plan, on the main checkout, shows the main branch as a blocker: the mo
 - **forge**: it runs the Full check on the tree, and a red check refuses. Then it names the two commands that end the route: `git -C "<tree>" push -u origin worktree-harness-migration`, then, run in the tree, `gh pr create --base <main branch> --head worktree-harness-migration --fill`. Run them on your word. The person the Who merges line names merges the pull request on the forge, or the human where that line names the landing call, since no call merges a migration's pull request. If the forge's main branch moves before the merge, the merged tree is no longer the one the check proved: take the forge's main branch into the tree, run `land` again to re-run the check, then push the branch again; the open pull request takes the new head. The route ends there: no call yet brings the merged main branch back into the main checkout or writes the landing's dated note.
 - **none**: the migration stays committed on its branch.
 
-In a git project, then install the pre-commit check from the main checkout with `python3 "<plugin root>/scripts/precommit.py" --install`; the doctor reports it until then. The migrate call never touches `.git/hooks/`. If the 1.x harness installed its own pre-commit shim there (its second line names `.claude/references/vc-git/pre-commit-check.py`), the install replaces it as it replaces any older shim. The old shim checks nothing once the move removes its script. Under `local`, `sweep.py` removes the landed tree like any other.
+In a git project, then install the pre-commit check from the main checkout with `py "<plugin root>/scripts/precommit.py" --install`; the doctor reports it until then. The migrate call never touches `.git/hooks/`. If the 1.x harness installed its own pre-commit shim there (its second line names `.claude/references/vc-git/pre-commit-check.py`), the install replaces it as it replaces any older shim. The old shim checks nothing once the move removes its script. Under `local`, `sweep.py` removes the landed tree like any other.
 
 ## Plastic and System none
 

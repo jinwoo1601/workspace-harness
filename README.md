@@ -21,7 +21,7 @@ G0 -> [explore] -> [design -> G1] -> [requirements -> G1] -> build -> land
 
 ## Install
 
-A machine needs Claude Code's CLI, Python 3 on the path as `python3`, git for any project that uses it, and Git Bash on Windows. Native Windows is proven. macOS and Linux are not yet proven.
+A machine needs Claude Code's CLI, Python 3, git for any project that uses it, and Git Bash on Windows. On Windows, install Python 3 from python.org with its `py` launcher: the harness starts Python as `py` there, and never as `python3`, which on Windows is often only the Microsoft Store's stub. On macOS and Linux it starts Python as `python3`, so put `python3` in place of `py` in the commands this README and the guide show. Native Windows is proven. macOS and Linux are not yet proven.
 
 Put a copy of this repository on your machine. It is the `harness-base` marketplace. Then run these lines, with your copy's path in place of the placeholder:
 
@@ -35,7 +35,7 @@ claude plugin install pstack@cursor-plugins
 The third line adds pstack's own marketplace at the commit the harness is pinned to. Next, run `/pstack:setup-pstack` once in any Claude Code session to write pstack's model file. Then check the machine:
 
 ```sh
-python3 "<path to your clone>/plugins/harness/scripts/machine.py"
+py "<path to your clone>/plugins/harness/scripts/machine.py"
 ```
 
 That report writes nothing. A line marked `missing` or `mismatch` ends with its fix, a command or a skill, and its last line reads `machine: ready` when nothing is left to fix.

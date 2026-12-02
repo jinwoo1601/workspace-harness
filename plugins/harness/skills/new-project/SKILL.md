@@ -1,14 +1,14 @@
 ---
 name: new-project
 description: "Set up a harness project: a new folder, or an old consumer moved to the new shape. Check the machine first, ask the project's facts, and on the human's agreement hand the writes to the scaffold or migrate call. Use on 'new project', 'migrate this project' or 'set up the harness here'."
-allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/machine.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scaffold.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/migrate.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/kernel.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/precommit.py":*)
+allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/machine.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/machine.py":*), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/scaffold.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/scaffold.py":*), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/migrate.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/migrate.py":*), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/kernel.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/kernel.py":*), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/precommit.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/precommit.py":*)
 ---
 
 # new-project
 
 This skill has two entries. One is a new folder. The other is a folder that is an old consumer, which holds `.claude/harness.json`. The talk is yours. Every write is a call's.
 
-The calls are the scripts in `${CLAUDE_PLUGIN_ROOT}/scripts/`, named by role. Look for them with Glob, never a shell listing. Run each as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/<role>.py" <arguments>`, in exactly that form, and read its last line for the outcome.
+The calls are the scripts in `${CLAUDE_PLUGIN_ROOT}/scripts/`, named by role. Look for them with Glob, never a shell listing. Run each as `py "${CLAUDE_PLUGIN_ROOT}/scripts/<role>.py" <arguments>` on Windows, or with `python3` in place of `py` elsewhere, in exactly that form, and read its last line for the outcome.
 
 - `machine`, the machine setup report, writes nothing.
 - `scaffold`, the new-project call, writes a new project from an answers file.

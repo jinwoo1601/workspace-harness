@@ -21,6 +21,8 @@ LOCAL_SETTINGS_REL = Path(".claude") / "settings.local.json"
 MANIFEST_REL = Path(".claude") / "harness.json"
 ONE_CHECKOUT = "one checkout"
 ROOT_MARK = "<plugin root>"
+CALL_MARK = f'python3 "{ROOT_MARK}'
+CALL_RULE = re.compile(r'Bash\(python3 ("[^"]+/scripts/\w+\.py":\*)\)')
 ROOT_PATH = re.compile(re.escape(ROOT_MARK) + r"((?:/[^\s\"'`/]+)*)")
 DOMAIN_LINES = Path("templates") / "claude-md-lines.md"
 DOMAIN_SETTINGS = Path("templates") / "settings.json"
@@ -129,7 +131,8 @@ class Plugin:
 
     def filled(self, value):
         if isinstance(value, str):
-            return value.replace(ROOT_MARK, self.fill.as_posix())
+            return value.replace(CALL_MARK, f'{common.PYTHON} "{ROOT_MARK}').replace(
+                ROOT_MARK, self.fill.as_posix())
         if isinstance(value, list):
             return [self.filled(part) for part in value]
         if isinstance(value, dict):
@@ -355,6 +358,17 @@ def retire(settings):
             removed += [(name, rule) for rule in permissions[name] if rule in rules]
             kept[name] = [rule for rule in permissions[name] if rule not in rules]
     return dict(settings, permissions=kept), removed
+
+
+def twin_calls(settings):
+    permissions = settings.get("permissions")
+    allow = permissions.get("allow") if isinstance(permissions, dict) else None
+    if common.PYTHON == "python3" or not isinstance(allow, list):
+        return settings, []
+    calls = [CALL_RULE.fullmatch(rule) for rule in allow if isinstance(rule, str)]
+    twins = dict.fromkeys(f"Bash({common.PYTHON} {match[1]})" for match in calls if match)
+    added = [rule for rule in twins if rule not in allow]
+    return dict(settings, permissions=dict(permissions, allow=allow + added)), added
 
 
 def plugin_settings(marketplace, plugins, development, one_checkout):

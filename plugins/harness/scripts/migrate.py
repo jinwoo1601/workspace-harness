@@ -1065,7 +1065,7 @@ def migration_tree(here):
     copy = kernel.state(tree)
     if copy != "current":
         shown = "is absent" if copy == "absent" else "differs from the plugin's page"
-        raise Refusal(f"the tree's kernel copy {KERNEL} {shown}: run python3 \"<plugin root>/"
+        raise Refusal(f"the tree's kernel copy {KERNEL} {shown}: run {common.PYTHON} \"<plugin root>/"
                       f"scripts/kernel.py\" --project \"{tree.as_posix()}\", then land again")
     facts = common.read_facts(tree / CLAUDE_MD)
     system = facts.need(common.SYSTEM)

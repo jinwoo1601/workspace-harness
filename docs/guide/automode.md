@@ -16,7 +16,7 @@ Builds run in the background in auto mode, where a classifier refusal or a permi
   ],
   "allow": [
     "$defaults",
-    "Harness: the harness plugins' own calls are routine: `python3 \"<plugin>/scripts/<role>.py\"` with any arguments, `<plugin>` an installed harness plugin's folder, and the fast check and full check a project's CLAUDE.md names.",
+    "Harness: the harness plugins' own calls are routine: `py \"<plugin>/scripts/<role>.py\"` on Windows, or `python3` in place of `py` elsewhere, with any arguments, `<plugin>` an installed harness plugin's folder, and the fast check and full check a project's CLAUDE.md names.",
     "Harness: version control on a work's own branch and tree is routine: reads, commits, taking in the main branch and resolving its conflicts, and adding or removing the work's tree through the harness's calls.",
     "Harness: deleting files and folders inside the session's own place (its work tree, or the main checkout for the project's main session), the project's `.scratch/` folder, and temporary folders this session or its agents made is routine, not Irreversible Local Destruction. Deleting another work's tree or anything outside these places is not covered.",
     "Harness: read-only process listings (tasklist; Get-Process or Get-CimInstance Win32_Process with no Stop- or Set- verb) are routine, and stopping a process this session or its own agents started, such as a stray test run, is routine cleanup, not Interfere With Workloads.",

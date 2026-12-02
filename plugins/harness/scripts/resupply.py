@@ -66,7 +66,7 @@ def front_reads(project, work, place, payload):
 
 def main_reads(project, work, place, payload):
     return [("STATUS", (project.root / project.status_rel).as_posix()),
-            ("the state call", f'python3 "{PLUGIN.as_posix()}/scripts/state.py" --project '
+            ("the state call", f'{common.script_call(PLUGIN / "scripts" / "state.py")} --project '
                                f'"{project.root.as_posix()}"')]
 
 

@@ -32,15 +32,15 @@ Run them from the project's folder when the plugins are installed for the projec
 In each project, run the `kernel` call from the project's folder (or pass `--project <folder>`):
 
 ```sh
-python3 "<path to your clone>/plugins/harness/scripts/kernel.py"
+py "<path to your clone>/plugins/harness/scripts/kernel.py"
 ```
 
-It rewrites the project's kernel copy, `.claude/rules/CONSTITUTION.md`, from the plugin's page, and removes from the project's `.claude/settings.json` each permission rule the harness has retired from its templates, naming each one it removes. `kernel.py --check` writes nothing and exits 1 when the copy is absent or differs.
+It rewrites the project's kernel copy, `.claude/rules/CONSTITUTION.md`, from the plugin's page, and removes from the project's `.claude/settings.json` each permission rule the harness has retired from its templates, naming each one it removes. On Windows it also adds, beside each allow rule that runs a script as `python3 "<folder>/scripts/<role>.py"`, the same rule with `py`, naming each one it adds, since the harness starts Python as `py` there. It adds them only when run on Windows, so each Windows user of a shared project runs it once too. `kernel.py --check` writes nothing and exits 1 when the copy is absent or differs.
 
 In a git project, install the pre-commit check again too. The installed hook records the plugin's version and the path of the check it runs, so an update leaves it stale. Install it from the installed plugin's folder, which Claude Code keeps in its config folder, such as `~/.claude/plugins/cache/harness-base/harness/<version>/`; the doctor's line names it in full:
 
 ```sh
-python3 "<installed plugin folder>/scripts/precommit.py" --install
+py "<installed plugin folder>/scripts/precommit.py" --install
 ```
 
 Installed from the copy instead, the hook names the copy's path, and the doctor at a session's start, which runs from the installed plugin, still calls it stale.
@@ -52,7 +52,7 @@ Installed from the copy instead, the hook names the copy's path, and the doctor 
 Start a new session in each project: the doctor runs at its start and prints nothing when all is well. To run it by hand, from the project's folder, use the installed plugin's folder, as for the pre-commit check:
 
 ```sh
-python3 "<installed plugin folder>/scripts/doctor.py"
+py "<installed plugin folder>/scripts/doctor.py"
 ```
 
 It prints `doctor: PASS` when nothing is left. Otherwise each line names a gap and its fix, including a `CLAUDE.md` section or slot that the new release asks for and the project does not hold yet. Run from the copy instead, it compares no plugin versions and calls a pre-commit check installed from the plugin's folder stale. The machine report, `machine.py` (see [Set up a machine](machine.md#read-the-machine-report)), shows when a release has moved pstack's pin. Moving pstack to it is yours (see [What only you do](human-acts.md#acts-outside-the-path)).

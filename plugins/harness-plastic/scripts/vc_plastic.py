@@ -569,7 +569,7 @@ def on_main(project, change):
 
 
 def landing_call():
-    return f'python3 "{PLUGIN.as_posix()}/scripts/land.py"'
+    return common.script_call(PLUGIN / "scripts" / "land.py")
 
 
 @kernel_refusal

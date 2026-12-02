@@ -46,7 +46,7 @@ def read_json(path):
 def kernel_call(plugin):
     found = sorted((plugin / "scripts").glob("kernel*.py"))
     if found:
-        return f'python3 "{found[0].as_posix()}"'
+        return common.script_call(found[0])
     return "the kernel refresh call (scaffold-and-migrate's kernel)"
 
 
@@ -230,7 +230,7 @@ def pre_commit(context):
     if directory is None:
         return []
     path = directory / "pre-commit"
-    install = f'python3 "{(context.plugin / "scripts" / "precommit.py").as_posix()}" --install'
+    install = f'{common.script_call(context.plugin / "scripts" / "precommit.py")} --install'
     state = precommit.hook_state(path)
     if state == "current":
         return []

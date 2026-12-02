@@ -47,7 +47,8 @@ def main():
     arguments = argparse.ArgumentParser(prog="kernel.py", description="Refresh the project's "
                                         "kernel copy from the plugin's page and remove from "
                                         "its settings the permission rules the harness retired "
-                                        "from its templates, or check the copy.")
+                                        "from its templates, add on Windows the py twin of each "
+                                        "python3 plugin-call rule, or check the copy.")
     arguments.add_argument("--check", action="store_true",
                            help="write nothing; exit 1 when the copy is absent or differs")
     arguments.add_argument("--project", help="the project folder (default: here)")
@@ -67,11 +68,14 @@ def main():
     settings_path = root / project.SETTINGS_REL
     settings, retired = project.retire(project.load_json(settings_path)) \
         if settings_path.is_file() else ({}, [])
+    settings, twins = project.twin_calls(settings)
     outcome = write_copy(root)
-    if retired:
+    if retired or twins:
         common.write_text(settings_path, project.dump_json(settings))
     for name, rule in retired:
         common.say(ROLE, f"retired from {settings_path.as_posix()} permissions.{name}: {rule}")
+    for rule in twins:
+        common.say(ROLE, f"added to {settings_path.as_posix()} permissions.allow: {rule}")
     common.say(ROLE, f"{'wrote' if outcome == 'wrote' else 'current, nothing written'}: {copy}")
     return 0
 

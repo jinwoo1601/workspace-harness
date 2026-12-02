@@ -2,14 +2,14 @@
 name: main
 description: "Take up a project's main session: check this is the main checkout, say where things stand, keep the builds watched, and route the human's words and the builds' lines to the skills that handle them. The human types /harness:main at the start of each main session."
 disable-model-invocation: true
-allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/revive.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/write.py":*)
+allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/state.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/state.py":*), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/revive.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/revive.py":*), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/write.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/write.py":*)
 ---
 
 # main
 
 This session becomes the project's main session (kernel rule 8). There is one per project, at its main checkout, and only the human's invocation starts it. It takes the human's word, starts and watches the work, and tells the human what landed and what is stuck. The steps belong to four skills, named here and never restated: `/harness:orient`, `/harness:close-tree`, `/harness:g0-open` and `/harness:g1-lock`. Facts come from CLAUDE.md. A missing slot is asked for (kernel rule 9).
 
-The calls are the scripts in `${CLAUDE_PLUGIN_ROOT}/scripts/`, named by role. Look for them with Glob, never a shell listing. Run each as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/<role>.py" <arguments>`, in exactly that form, and read its last line when it ends. Run `write` in the foreground: the landing lock it waits on is held for seconds at a time. Run `state` in the foreground where System is `git`, and as a background command elsewhere: on Plastic SCM a capped start holds the build lock that `state` waits on while it makes a workspace. Run every other call as a background command. Where a call is not there, stop and name it with its role, such as `missing call: state, the state call`. Never do its step by hand.
+The calls are the scripts in `${CLAUDE_PLUGIN_ROOT}/scripts/`, named by role. Look for them with Glob, never a shell listing. Run each as `py "${CLAUDE_PLUGIN_ROOT}/scripts/<role>.py" <arguments>` on Windows, or with `python3` in place of `py` elsewhere, in exactly that form, and read its last line when it ends. Run `write` in the foreground: the landing lock it waits on is held for seconds at a time. Run `state` in the foreground where System is `git`, and as a background command elsewhere: on Plastic SCM a capped start holds the build lock that `state` waits on while it makes a workspace. Run every other call as a background command. Where a call is not there, stop and name it with its role, such as `missing call: state, the state call`. Never do its step by hand.
 
 ## Taking it up
 

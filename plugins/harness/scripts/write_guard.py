@@ -10,9 +10,8 @@ ROLE = "harness write guard"
 PLUGIN = Path(__file__).resolve().parents[1]
 TARGETS = {"Write": "file_path", "Edit": "file_path", "NotebookEdit": "notebook_path"}
 REASON = ("harness write guard: kernel rule 8 - memory is written by one call. {target} lies "
-          "under {memory}; draft the change elsewhere and apply it with python3 "
-          "\"{plugin}/scripts/write.py\" --project \"{root}\" and its --note, --entry or item "
-          "flags (--help lists them).")
+          "under {memory}; draft the change elsewhere and apply it with {call} --project "
+          "\"{root}\" and its --note, --entry or item flags (--help lists them).")
 
 
 def key(path):
@@ -88,8 +87,9 @@ def decide(payload):
     root = main_root(project, side)
     for folder in memory_folders(project, side, root, rel):
         if beneath(path, folder):
+            call = common.script_call(PLUGIN / "scripts" / "write.py")
             return hooklib.deny(REASON.format(target=target, memory=Path(folder).as_posix(),
-                                              plugin=PLUGIN.as_posix(), root=root.as_posix()))
+                                              call=call, root=root.as_posix()))
     return None
 
 

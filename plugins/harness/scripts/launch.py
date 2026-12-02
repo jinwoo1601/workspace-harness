@@ -144,7 +144,7 @@ def fill(template, choices, values):
 
 
 def plugin_call(role):
-    return f'python3 "{PLUGIN.as_posix()}/scripts/{role}.py"'
+    return common.script_call(PLUGIN / "scripts" / f"{role}.py")
 
 
 def contract_text(project, name, entry, kind, trail, rule, address):

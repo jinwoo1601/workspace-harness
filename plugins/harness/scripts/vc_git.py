@@ -400,7 +400,7 @@ def push_command(project):
 
 
 def landing_call():
-    return f'python3 "{PLUGIN.as_posix()}/scripts/land.py"'
+    return common.script_call(PLUGIN / "scripts" / "land.py")
 
 
 def contract(project, name, rule):

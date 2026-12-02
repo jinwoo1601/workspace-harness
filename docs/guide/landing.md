@@ -7,7 +7,7 @@ Landing is the work reaching the main branch. Kernel rule 5 is the rule. The pro
 The build lands itself by running the `land` call from its own tree:
 
 ```sh
-python3 "<plugin root>/scripts/land.py"
+py "<plugin root>/scripts/land.py"
 ```
 
 The contract's "The landing" section and `land.py --help` say what the call does. It holds the project's lander lock for the whole landing, so no other landing runs at the same time. It takes the landing lock only for seconds, to read STATUS before its check and to move the main branch and write its memory after, so memory writes go on during its check (see [Parallel work](parallel.md#the-landing-locks)). On success its last line names the landed commit and says the full check was green, or, where the project's `Full check` is `none`, that no check was run. A landing every path of which, as it reaches the main branch, is under the project's `Design docs` folder or its `No-check paths` runs no full check and takes no heavy slot (rule 5's dated notes of 2026-11-30 and 2026-12-01); its last line says so and names the folders and paths it used. A landing touching any other path runs the check, and so does every landing in a project with neither line, unless its `Full check` is `none`. Harness-plastic's `land` call takes the same exception (see [The domain plugins](domain-plugins.md)). A refusal names its reason (see [When a landing is refused](#when-a-landing-is-refused)).

@@ -37,7 +37,7 @@ Absent or empty, there is no cap. Any other value makes `start` and `launch` ref
 The `machine` call reports the setup and writes nothing:
 
 ```sh
-python3 "<path to your clone>/plugins/harness/scripts/machine.py"
+py "<path to your clone>/plugins/harness/scripts/machine.py"
 ```
 
 It prints one line for each of four things: the `harness-base` marketplace, the `cursor-plugins` marketplace, pstack against its pin, and pstack's model file. Each line says `ok`, `missing` or `mismatch`. A line that is not `ok` ends with the command or skill that fixes it. The last line is `machine: ready` with exit code 0, or `machine: N to fix` with exit code 1. If Claude Code's CLI is not found or cannot list its plugins, the last line is a `machine: refused:` line naming why, with exit code 1.

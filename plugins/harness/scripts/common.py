@@ -44,6 +44,9 @@ FILETIME_EPOCH_MS = 11644473600000
 ERROR_INVALID_PARAMETER = 87
 STILL_ACTIVE = 259
 KERNEL32 = None
+PYTHON = "py" if os.name == "nt" else "python3"
+PYTHON_FIX = ("install Python 3 from python.org with its py launcher" if os.name == "nt"
+              else "install Python 3 so python3 runs it")
 
 SYSTEM = ("Version control", "System")
 MAIN = ("Version control", "Main branch")
@@ -90,6 +93,10 @@ class Recorded(Refusal):
 
 class Queued(Exception):
     pass
+
+
+def script_call(path):
+    return f'{PYTHON} "{Path(path).as_posix()}"'
 
 
 def say(role, text):

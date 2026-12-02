@@ -1,5 +1,5 @@
 {
   "name": "harness",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "The harness's front half, its work calls and its build seam: name the work, design it, write its requirements, lock them; start, launch, land, state, write, sweep, run, revive and report; the re-supply hook after compaction; new-project with its scaffold, migrate, kernel and machine calls. Its hooks: the memory write guard, the subagent git guard, the leftover-task stop, the report filer for its two agents, and at session start the doctor, the platform check and the release check; the pre-commit secret check, installed by one call. Holds the kernel page, the build contract's fixed text, the CLAUDE.md sections template and the permission rules template for projects to copy."
 }

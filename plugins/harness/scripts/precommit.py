@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import common
+
 ROLE = "harness pre-commit"
 SELF = Path(__file__).resolve()
 PLUGIN = SELF.parents[1]
@@ -37,9 +39,8 @@ PLACEHOLDER_WORDS = ("example", "placeholder", "changeme", "dummy", "fake", "red
 ENV_EXAMPLES = frozenset((".env.example", ".env.sample", ".env.template"))
 KEY_FILES = frozenset(("id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"))
 HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
-NO_PYTHON = (f"{ROLE}: python3 here is not a command or not a working Python 3 (the Windows "
-             "Store stub), so the secret check did not run; install Python 3 so python3 runs it "
-             "(on Windows, turn off the Store's python3 app alias)")
+NO_PYTHON = (f"{ROLE}: {common.PYTHON} here is not a command or not a working Python 3, so the "
+             f"secret check did not run; {common.PYTHON_FIX}")
 PYTHON_PROBE = "import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)"
 QUOTED_PATH = re.compile(r"[^\s]*[/\\][^\s]*\.[A-Za-z]{1,5}")
 LAST = (f"{ROLE}: the commit is refused. Remove each hit above from the staged change and "
@@ -204,14 +205,14 @@ def quoted(text):
 
 def shim(check=SELF, plugin_version=None):
     path = Path(check).as_posix()
-    gone = (f"{ROLE}: the check at {path} is gone (the plugin moved); rerun python3 "
+    gone = (f"{ROLE}: the check at {path} is gone (the plugin moved); rerun {common.PYTHON} "
             "\"<new plugin root>/scripts/precommit.py\" --install")
     return ("#!/bin/sh\n"
             f"{MARKER}{plugin_version or version()}\n"
             f"check={quoted(path)}\n"
             "if [ -f \"$check\" ]; then\n"
-            f"  if python3 -c {quoted(PYTHON_PROBE)} >/dev/null 2>&1; then\n"
-            "    exec python3 \"$check\"\n"
+            f"  if {common.PYTHON} -c {quoted(PYTHON_PROBE)} >/dev/null 2>&1; then\n"
+            f"    exec {common.PYTHON} \"$check\"\n"
             "  fi\n"
             f"  echo {quoted(NO_PYTHON)} >&2\n"
             "  exit 0\n"
@@ -286,7 +287,7 @@ def main(argv):
     if argv[1:] == ["--install"]:
         return install()
     if argv[1:]:
-        emit([f"usage: python3 \"{SELF.as_posix()}\" [--install]"], sys.stderr)
+        emit([f"usage: {common.script_call(SELF)} [--install]"], sys.stderr)
         return 2
     return check()
 

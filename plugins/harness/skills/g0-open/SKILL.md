@@ -1,7 +1,7 @@
 ---
 name: g0-open
 description: "Open a piece of work the human names. Propose where it enters (explore, design, requirements or build) and its kind, and hand it, with the human's words and its items, to the start call. Use when the human names work, or on 'start', 'open', 'new feature', 'let's do' or 'fix'."
-allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/start.py":*)
+allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/start.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/start.py":*)
 ---
 
 # g0-open
@@ -15,7 +15,7 @@ The human's naming is G0 (kernel rule 2). Facts come from CLAUDE.md's Docs secti
    - Build, for small work such as a fix or a maintenance change. Its items' text is the contract and this G0 the grant (kernel rule 4). One piece carries several named items where the human says so.
    - The kind is development, where the product is code and pstack builds it, or not, where bare Claude Code builds it. Work that is both is split, or is development where code is the deliverable.
    - Work from a locked design gets no proposal. It enters at requirements under the design's G1 (kernel rule 2), with the kind its backlog row names, or the design's own where it has no rows. Write its trail first: the header `| ts | phase | decision | why | evidence | result |` and a copy of the design's `G1` row.
-2. Hand the work to `start`, the start call, the script `${CLAUDE_PLUGIN_ROOT}/scripts/start.py`. Look for it with Glob, never a shell listing. Run it as `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/start.py" <arguments>`, in exactly that form, as a background command, and read its last line for the outcome when it ends: it waits up to half a minute on the session it starts. Its arguments:
+2. Hand the work to `start`, the start call, the script `${CLAUDE_PLUGIN_ROOT}/scripts/start.py`. Look for it with Glob, never a shell listing. Run it as `py "${CLAUDE_PLUGIN_ROOT}/scripts/start.py" <arguments>` on Windows, or with `python3` in place of `py` elsewhere, in exactly that form, as a background command, and read its last line for the outcome when it ends: it waits up to half a minute on the session it starts. Its arguments:
    - `--name`, `--entry` and `--kind`, and `--trail`: `trail.md` in the work's folder, the Design docs slot's folder for work entering at design and the Requirements slot's otherwise.
    - `--said "<words>"` once per message in which the human named or confirmed the work, the words verbatim. Each becomes a `G0` row with the call's own UTC time.
    - `--item <slug>` for each item the work takes, and `--item-new <file>` for words that are no item yet: write the item first, in the form of the files in the Memory slot's `items/` folder, to a file outside that folder.
