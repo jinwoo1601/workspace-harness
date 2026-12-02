@@ -2,6 +2,10 @@
 
 One section per release, newest first, in plain language.
 
+## 2.0.0
+
+2.0.0 changes the harness's shape. The harness is now Claude Code plugins from the marketplace `harness-base`: the kernel plugin `harness` and the optional domain plugin `harness-plastic`. A project enables them in its settings. It holds a one-page kernel at `.claude/rules/CONSTITUTION.md` and four sections of facts in its `CLAUDE.md`, and nothing is composed into it. The packs, presets, manifest, bindings, `harness.py`, `hub.py`, upgrade rounds and the wiki are gone. A new machine adds the marketplace and installs the `harness` plugin, plus pstack from its own marketplace for code builds, as the README's install lines show; it needs Python 3 as `python3`, and Git Bash on Windows. A 1.x project moves by `/harness:new-project`, which plans the move with the plugin's `migrate` call, writes an undo archive first and applies the move on your word: [Move an old project](docs/guide/migrate.md) gives the steps and the project's install lines. The plugins keep their own versions; [Upgrade the harness](docs/guide/upgrade.md) gives the order for a later release.
+
 ## 1.2.0
 
 1.2.0 is a minor release: `upgrade` carries it on its own and asks the questions it needs, among

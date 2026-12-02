@@ -1,0 +1,1240 @@
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import datetime
+import hashlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path, PurePosixPath
+
+if os.name == "nt":
+    import ctypes
+    import msvcrt
+    from ctypes import wintypes
+
+    class ProcessEntry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ProcessID", wintypes.DWORD), ("th32DefaultHeapID", ctypes.c_size_t),
+                    ("th32ModuleID", wintypes.DWORD), ("cntThreads", wintypes.DWORD),
+                    ("th32ParentProcessID", wintypes.DWORD), ("pcPriClassBase", wintypes.LONG),
+                    ("dwFlags", wintypes.DWORD), ("szExeFile", wintypes.WCHAR * 260)]
+else:
+    import fcntl
+
+HEAVY_SLOTS = 2
+HEAVY_HELD = "HARNESS_HEAVY_HELD"
+BUILD_CAP = "HARNESS_BUILD_CAP"
+POLL_SECONDS = 0.5
+AGENTS_TIMEOUT = 8
+LAUNCH_TIMEOUT = 120
+STOP_TIMEOUT = 60
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+PROCESS_TERMINATE = 0x1
+TH32CS_SNAPPROCESS = 0x2
+FILETIME_EPOCH_MS = 11644473600000
+ERROR_INVALID_PARAMETER = 87
+STILL_ACTIVE = 259
+KERNEL32 = None
+
+SYSTEM = ("Version control", "System")
+MAIN = ("Version control", "Main branch")
+LANDING_RULE = ("Version control", "Landing rule")
+FULL_CHECK = ("Verification", "Full check")
+MEMORY = ("Sessions", "Memory")
+TREES = ("Sessions", "Trees")
+WHO_MERGES = ("Version control", "Who merges")
+HOLD_LIST = ("Verification", "Hold-list")
+NO_CHECK_PATHS = ("Verification", "No-check paths")
+BUILD_SESSION = ("Sessions", "Build session")
+DESIGN_DOCS = ("Docs", "Design docs")
+REQUIREMENTS = ("Docs", "Requirements")
+SECTIONS = ("Docs", "Version control", "Verification", "Sessions")
+SYSTEMS = ("git", "plastic", "none")
+FINISHED_STATES = ("done", "failed", "stopped")
+
+SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+FULL_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+SHORT_ID = 8
+DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+UPDATED_LINE = re.compile(r"updated: \d{4}-\d{2}-\d{2}")
+SLOT_LINE = re.compile(r"- ([^:]+):(.*)")
+PLACEHOLDER = re.compile(r"<[^<>]*>")
+ENTRY_KEY = re.compile(r"- \*\*(?:`([^`]+)`|([^*`]+))\*\*:?")
+CELL_SPLIT = re.compile(r"(?<!\\)\|")
+SEPARATOR_CELL = re.compile(r":?-+:?")
+TRAIL_HEADER = ("ts", "phase", "decision", "why", "evidence", "result")
+WORK_FIELDS = ("entry", "kind", "branch", "tree", "trail", "session")
+PLACE_FIELDS = ("branch", "tree")
+LANDED_SUBJECT = "memory: {name} landed {change}"
+PLUGIN_ROOT = Path(__file__).resolve().parents[1]
+LOADED_AT = time.time()
+START_SLACK = 2
+
+
+class Refusal(Exception):
+    pass
+
+
+class Recorded(Refusal):
+    pass
+
+
+class Queued(Exception):
+    pass
+
+
+def say(role, text):
+    print(f"{role}: {text}", flush=True)
+
+
+def guarded(role, main):
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(AttributeError, ValueError):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        return main() or 0
+    except Refusal as refusal:
+        say(role, f"refused: {refusal}")
+        return 1
+    except Exception as error:
+        changed = changed_since(PLUGIN_ROOT, LOADED_AT - START_SLACK)
+        if changed is None:
+            raise
+        traceback.print_exc()
+        say(role, f"refused: the plugin's file {changed.as_posix()} changed while this call ran, "
+                  f"so it ran on a mix of old and new code ({type(error).__name__}: {error}); "
+                  f"rerun it once the landing that changed it is done")
+        return 1
+
+
+def changed_since(folder, moment):
+    for path in folder.rglob("*"):
+        if "__pycache__" in path.parts or not path.is_file():
+            continue
+        try:
+            if path.stat().st_mtime >= moment:
+                return path
+        except OSError:
+            continue
+    return None
+
+
+def last_line(*texts):
+    for text in texts:
+        lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+        if lines:
+            return lines[-1]
+    return "no output"
+
+
+def read_text(path):
+    try:
+        return Path(path).read_bytes().decode("utf-8").replace("\r\n", "\n")
+    except UnicodeDecodeError as error:
+        raise Refusal(f"{path}: not UTF-8 text: {error.reason}") from None
+    except OSError as error:
+        raise Refusal(f"cannot read {path}: {error.strerror or error}") from None
+
+
+def write_text(path, text):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(text.encode("utf-8"))
+
+
+def same_path(left, right):
+    return os.path.normcase(os.path.realpath(left)) == os.path.normcase(os.path.realpath(right))
+
+
+def valid_date(value):
+    if not DATE.fullmatch(value):
+        return False
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def run_git(directory, *args):
+    try:
+        return subprocess.run(["git", "-c", "core.longpaths=true", "-C", str(directory), *args],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        raise Refusal("git not found") from None
+
+
+def git(directory, *args):
+    result = run_git(directory, *args)
+    if result.returncode:
+        raise Refusal(f"git {args[0]} failed in {directory}: "
+                      f"{last_line(result.stderr, result.stdout)}")
+    return result.stdout.rstrip("\n")
+
+
+def current_branch(directory):
+    result = run_git(directory, "symbolic-ref", "--quiet", "--short", "HEAD")
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def commit_of(directory, ref):
+    result = run_git(directory, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def is_ancestor(directory, ref, main):
+    return run_git(directory, "merge-base", "--is-ancestor", ref, f"refs/heads/{main}").returncode == 0
+
+
+@dataclasses.dataclass(frozen=True)
+class Facts:
+    path: Path
+    values: dict
+
+    def need(self, slot):
+        value = self.values.get(slot, "")
+        if not value:
+            raise Refusal(f"missing slot: {slot[0]} / {slot[1]} in {self.path}")
+        return value
+
+
+def slot_value(raw):
+    value = raw.strip()
+    if len(value) >= 2 and value[0] == value[-1] == "`":
+        value = value[1:-1].strip()
+    return "" if PLACEHOLDER.fullmatch(value) else value
+
+
+def read_facts(path):
+    if not path.is_file():
+        raise Refusal(f"no CLAUDE.md at {path}")
+    values = {}
+    section = None
+    for line in read_text(path).split("\n"):
+        if line.startswith("#"):
+            section = line[3:].strip() if line.startswith("## ") else None
+            continue
+        match = SLOT_LINE.fullmatch(line.rstrip())
+        if section in SECTIONS and match:
+            values.setdefault((section, match[1].strip()), slot_value(match[2]))
+    return Facts(path, values)
+
+
+@dataclasses.dataclass(frozen=True)
+class Project:
+    root: Path
+    facts: Facts
+    system: str
+    common_dir: Path | None
+    vc: object = None
+
+    @property
+    def git(self):
+        return self.system == "git"
+
+    @property
+    def main(self):
+        return self.facts.need(MAIN)
+
+    @property
+    def memory_rel(self):
+        value = self.facts.need(MEMORY)
+        rel = PurePosixPath(value.replace("\\", "/").rstrip("/"))
+        if rel.is_absolute() or ".." in rel.parts or re.match(r"[A-Za-z]:", value) or not rel.parts:
+            raise Refusal(f"Memory {value}: not a folder inside the project root {self.root}")
+        return rel
+
+    @property
+    def memory(self):
+        return self.root / self.memory_rel
+
+    @property
+    def status_rel(self):
+        return self.memory_rel / "STATUS.md"
+
+    def note_rel(self, day):
+        return self.memory_rel / f"{day.isoformat()}.md"
+
+    @property
+    def root_hash(self):
+        return hash_of(self.root)
+
+    @property
+    def landing_lock(self):
+        if self.git:
+            return self.common_dir / "harness-landing.lock"
+        return slots_dir() / f"landing-{self.root_hash}.lock"
+
+    @property
+    def lander_lock(self):
+        if self.git:
+            return self.common_dir / "harness-lander.lock"
+        return slots_dir() / f"lander-{self.root_hash}.lock"
+
+    def state_store(self, caller):
+        name = re.sub(r"[^A-Za-z0-9._-]", "_", caller)
+        if self.git:
+            return self.common_dir / f"harness-state-{name}.json"
+        return slots_dir() / f"state-{self.root_hash}-{name}.json"
+
+    @property
+    def old_queue_store(self):
+        if self.git:
+            return self.common_dir / "harness-queue.json"
+        return slots_dir() / f"queue-{self.root_hash}.json"
+
+    def status_text(self):
+        path = self.root / self.status_rel
+        if not path.is_file():
+            raise Refusal(f"no STATUS at {path}")
+        return read_text(path)
+
+
+def hash_of(root):
+    normalised = os.path.normcase(os.path.realpath(root))
+    return hashlib.sha256(normalised.encode("utf-8")).hexdigest()[:12]
+
+
+def plastic_project(folder):
+    claude_md = folder / "CLAUDE.md"
+    try:
+        return claude_md.is_file() and read_facts(claude_md).values.get(SYSTEM) == "plastic"
+    except Refusal:
+        return False
+
+
+def inside_git(start):
+    workspace = next((folder for folder in (start, *start.parents)
+                      if (folder / ".plastic").is_dir()), None)
+    if workspace is None or not plastic_project(workspace) or shutil.which("git") is None:
+        return True
+    top = run_git(start, "rev-parse", "--show-toplevel")
+    return top.returncode != 0 or Path(top.stdout.strip()).resolve() not in workspace.parents
+
+
+def find_root(start):
+    start = Path(start).resolve()
+    if shutil.which("git") and inside_git(start):
+        probe = run_git(start, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if probe.returncode == 0:
+            listing = run_git(start, "worktree", "list", "--porcelain")
+            first = listing.stdout.split("\n", 1)[0]
+            if listing.returncode == 0 and first.startswith("worktree "):
+                return Path(first[len("worktree "):]), Path(probe.stdout.strip())
+    for folder in (start, *start.parents):
+        if (folder / "CLAUDE.md").is_file():
+            return folder, None
+    raise Refusal(f"no CLAUDE.md in {start} or above it")
+
+
+def side_for(system):
+    import vc
+    return vc.side(system)
+
+
+def open_project(start, slots, git_slots=()):
+    root, common_dir = find_root(start)
+    facts = read_facts(root / "CLAUDE.md")
+    system = facts.need(SYSTEM)
+    if system not in SYSTEMS:
+        raise Refusal(f"System {system}: not supported by these calls")
+    side = side_for(system)
+    if side is not None and common_dir is None:
+        main = Path(side.main_checkout(root))
+        if not same_path(main, root):
+            root, facts = main, read_facts(main / "CLAUDE.md")
+    for slot in slots + (git_slots if system != "none" else ()):
+        facts.need(slot)
+    if system == "git":
+        if shutil.which("git") is None:
+            raise Refusal("git not found")
+        if common_dir is None:
+            raise Refusal(f"System git, but {root} is not in a git repository")
+    project = Project(root, facts, system, common_dir, side)
+    if MEMORY in slots or system != "none" and MEMORY in git_slots:
+        project.memory_rel
+    return project
+
+
+@dataclasses.dataclass(frozen=True)
+class Work:
+    name: str
+    entry: str | None = None
+    kind: str | None = None
+    branch: str | None = None
+    tree: str | None = None
+    trail: str | None = None
+    session: str | None = None
+
+    @property
+    def started(self):
+        return self.entry is not None
+
+    def text(self):
+        return " · ".join(f"{field} {getattr(self, field) or 'none'}" for field in WORK_FIELDS)
+
+    def line(self):
+        return f"- **`{self.name}`**: {self.text()}"
+
+
+def line_key(line):
+    match = ENTRY_KEY.match(line)
+    if match is None:
+        return None
+    return match[1] if match[1] is not None else match[2].strip().rstrip(":")
+
+
+def parse_work(line):
+    match = ENTRY_KEY.match(line)
+    if match is None:
+        return None
+    name = line_key(line)
+    rest = line[match.end():].strip()
+    if not rest.startswith("entry "):
+        return Work(name)
+    pairs = [segment.partition(" ") for segment in rest.split(" · ")[:len(WORK_FIELDS)]]
+    if [pair[0] for pair in pairs] != list(WORK_FIELDS) or not all(pair[2] for pair in pairs):
+        raise ValueError("a started-work line holds entry, kind, branch, tree, trail and "
+                         "session, in that order")
+    values = {field: None if field in PLACE_FIELDS and value == "none" else value
+              for field, _, value in pairs}
+    return Work(name, **values)
+
+
+def current_span(lines, source):
+    if "## Current" not in lines:
+        raise Refusal(f"no ## Current section in {source}")
+    start = lines.index("## Current") + 1
+    end = next((index for index in range(start, len(lines)) if lines[index].startswith("## ")),
+               len(lines))
+    return start, end
+
+
+def current_works(text, source):
+    lines = text.split("\n")
+    start, end = current_span(lines, source)
+    works = []
+    for index in range(start, end):
+        if not lines[index].startswith("- "):
+            continue
+        try:
+            work = parse_work(lines[index])
+        except ValueError as error:
+            raise Refusal(f"{source}:{index + 1}: {error}") from None
+        if work is None:
+            raise Refusal(f"{source}:{index + 1}: not a STATUS entry line (- **`<key>`**: <text>)")
+        works.append(work)
+    return works
+
+
+def continuation_end(lines, index, end):
+    index += 1
+    while index < end and lines[index][:1] in (" ", "\t") and lines[index].strip():
+        index += 1
+    return index
+
+
+def set_updated(lines, today):
+    first = next((index for index, line in enumerate(lines) if line.startswith("## ")), len(lines))
+    for index in range(first):
+        if UPDATED_LINE.fullmatch(lines[index]):
+            lines[index] = f"updated: {today.isoformat()}"
+
+
+def change_current(text, key, line, today, source):
+    lines = text.split("\n")
+    start, end = current_span(lines, source)
+    matches = [index for index in range(start, end) if line_key(lines[index]) == key]
+    if len(matches) > 1:
+        raise Refusal(f"{len(matches)} entries for {key} in ## Current of {source}")
+    if line is None:
+        if not matches:
+            raise Refusal(f"no entry for {key} in ## Current of {source}")
+        stop = continuation_end(lines, matches[0], end)
+        del lines[matches[0]:stop]
+        if 0 < matches[0] < len(lines) and not lines[matches[0] - 1].strip() \
+                and not lines[matches[0]].strip():
+            del lines[matches[0]]
+    elif matches:
+        lines[matches[0]] = line
+    else:
+        bullets = [index for index in range(start, end) if lines[index].startswith("- ")]
+        if bullets:
+            lines.insert(continuation_end(lines, bullets[-1], end), line)
+        else:
+            last = max(index for index in range(start - 1, end) if lines[index].strip())
+            closing = [""] if last + 1 == end and end < len(lines) else []
+            lines[last + 1:last + 1] = ["", line] + closing
+    set_updated(lines, today)
+    return "\n".join(lines)
+
+
+def table_cells(line):
+    inner = line.strip()
+    inner = inner[1:] if inner.startswith("|") else inner
+    if inner.endswith("|") and not inner.endswith("\\|"):
+        inner = inner[:-1]
+    return [cell.strip() for cell in CELL_SPLIT.split(inner)]
+
+
+def read_table(text, source, is_header):
+    lines = text.split("\n")
+    for index, line in enumerate(lines):
+        if not line.lstrip().startswith("|") or not is_header(table_cells(line)):
+            continue
+        header = table_cells(line)
+        body = index + 1
+        if body < len(lines) and lines[body].lstrip().startswith("|") and all(
+                SEPARATOR_CELL.fullmatch(cell) for cell in table_cells(lines[body])):
+            body += 1
+        rows = []
+        for number in range(body, len(lines)):
+            if not lines[number].lstrip().startswith("|"):
+                break
+            cells = table_cells(lines[number])
+            if len(cells) != len(header):
+                raise Refusal(f"{source}:{number + 1}: {len(cells)} cells, the table has "
+                              f"{len(header)}")
+            rows.append((number + 1, dict(zip(header, cells))))
+        return header, rows
+    return None, []
+
+
+@dataclasses.dataclass(frozen=True)
+class TrailRow:
+    line: int
+    ts: str
+    phase: str
+    decision: str
+    why: str
+    evidence: str
+    result: str
+
+
+def trail_rows(path, text=None):
+    _, rows = read_table(read_text(path) if text is None else text, str(path),
+                         lambda cells: [cell.lower() for cell in cells] == list(TRAIL_HEADER))
+    return [TrailRow(line, *(cells[name] for name in cells)) for line, cells in rows]
+
+
+def now_ts():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def cell(value):
+    return " ".join(str(value).split()).replace("|", "\\|")
+
+
+def append_row(path, phase, decision, why, evidence, result, before=None):
+    lines = read_text(path).split("\n")
+    header = next((index for index, line in enumerate(lines) if line.lstrip().startswith("|")
+                   and [part.lower() for part in table_cells(line)]
+                   == list(TRAIL_HEADER)), None)
+    if header is None:
+        raise Refusal(f"{path.as_posix()}: no trail table (| {' | '.join(TRAIL_HEADER)} |)")
+    end = header + 1
+    while end < len(lines) and lines[end].lstrip().startswith("|"):
+        end += 1
+    if before is not None and end - 1 > header + 1 \
+            and table_cells(lines[end - 1])[1:2] == [before]:
+        end -= 1
+    cells = (now_ts(), phase, decision, why, evidence, result)
+    lines.insert(end, "| " + " | ".join(map(cell, cells)) + " |")
+    write_text(path, "\n".join(lines))
+
+
+def front_matter(text):
+    lines = text.split("\n")
+    if lines[0] != "---" or "---" not in lines[1:]:
+        return {}
+    pairs = (line.partition(":") for line in lines[1:lines.index("---", 1)])
+    return {key.strip(): value.strip() for key, _, value in pairs}
+
+
+@dataclasses.dataclass(frozen=True)
+class Tree:
+    path: Path
+    head: str | None
+    branch: str | None
+    lock: str | None
+    listed: bool = True
+
+
+def worktrees(root):
+    found = []
+    for block in git(root, "worktree", "list", "--porcelain").split("\n\n"):
+        if not block.strip():
+            continue
+        fields = dict(line.partition(" ")[::2] for line in block.split("\n"))
+        branch = re.sub(r"^refs/heads/", "", fields.get("branch", ""))
+        found.append(Tree(Path(fields["worktree"]), fields.get("HEAD"), branch or None,
+                          fields.get("locked")))
+    return found
+
+
+def lock_byte(fd, take):
+    os.lseek(fd, 0, os.SEEK_SET)
+    if os.name == "nt":
+        msvcrt.locking(fd, msvcrt.LK_NBLCK if take else msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB if take else fcntl.LOCK_UN)
+
+
+def try_take(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        lock_byte(fd, True)
+    except OSError:
+        os.close(fd)
+        return None
+    return fd
+
+
+def release(fd):
+    try:
+        lock_byte(fd, False)
+    finally:
+        os.close(fd)
+
+
+def sidecar(path):
+    return path.with_name(path.name + ".json")
+
+
+def holder_of(path):
+    try:
+        info = json.loads(sidecar(path).read_bytes().decode("utf-8"))
+    except (OSError, ValueError):
+        return "an unknown holder"
+    return f"pid {info.get('pid')} ({info.get('purpose')}) since {info.get('started')}"
+
+
+def lock_state(path):
+    if not path.exists():
+        return None
+    fd = try_take(path)
+    if fd is None:
+        return holder_of(path)
+    release(fd)
+    return None
+
+
+def stamp_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+@contextlib.contextmanager
+def hold(paths, role, label, purpose, turn=lambda: True):
+    waited = None
+    while True:
+        ours = turn()
+        taken = next(((path, fd) for path in paths for fd in [try_take(path)] if fd is not None),
+                     None) if ours else None
+        if taken is not None:
+            break
+        state = (f"held by {', '.join(holder_of(path) for path in paths)}" if ours
+                 else "behind an earlier waiter")
+        if state != waited:
+            say(role, f"waiting for {label}, {state}")
+            waited = state
+        time.sleep(POLL_SECONDS)
+    path, fd = taken
+    info = {"pid": os.getpid(), "purpose": purpose, "cwd": os.getcwd(),
+            "command": subprocess.list2cmdline(sys.argv), "started": stamp_now()}
+    try:
+        sidecar(path).write_bytes(json.dumps(info).encode("utf-8"))
+        yield path
+    finally:
+        release(fd)
+
+
+def landing_lock(project, role, purpose):
+    return hold([project.landing_lock], role, "the landing lock", purpose)
+
+
+@contextlib.contextmanager
+def line_guard(line):
+    path = line / "guard.lock"
+    while (fd := try_take(path)) is None:
+        time.sleep(0.01)
+    try:
+        yield
+    finally:
+        release(fd)
+
+
+def first_in_line(line, mine):
+    # A place is locked from its making to its removal, both under the guard, so a place that
+    # can be taken belongs to a waiter that died.
+    with line_guard(line):
+        for place in sorted(line.glob("*.place")):
+            if place == mine:
+                return True
+            fd = try_take(place)
+            if fd is None:
+                return False
+            release(fd)
+            with contextlib.suppress(OSError):
+                place.unlink()
+    return True
+
+
+@contextlib.contextmanager
+def place_in_line(path):
+    line = path.with_name(path.name + ".line")
+    with line_guard(line):
+        places = sorted(line.glob("*.place"))
+        mine = line / f"{int(places[-1].stem) + 1 if places else 1:012d}.place"
+        fd = try_take(mine)
+    try:
+        yield lambda: first_in_line(line, mine)
+    finally:
+        with line_guard(line):
+            release(fd)
+            with contextlib.suppress(OSError):
+                mine.unlink()
+
+
+@contextlib.contextmanager
+def lander_lock(project, role, purpose):
+    with place_in_line(project.lander_lock) as turn, \
+            hold([project.lander_lock], role, "the lander lock", purpose, turn) as path:
+        yield path
+
+
+def name_lock(project, name, role, purpose):
+    path = (project.common_dir / f"harness-start-{name}.lock" if project.git
+            else slots_dir() / f"start-{project.root_hash}-{name}.lock")
+    return hold([path], role, f"the lock on the name {name}", purpose)
+
+
+def store_lock(path, role, purpose):
+    return hold([path.with_name(path.name + ".lock")], role, f"the lock on {path.name}", purpose)
+
+
+def slots_dir():
+    configured = os.environ.get("HARNESS_SLOTS_DIR")
+    return Path(configured) if configured else Path.home() / ".harness-slots"
+
+
+def slot_paths():
+    return [slots_dir() / f"slot-{index}.lock" for index in range(HEAVY_SLOTS)]
+
+
+@contextlib.contextmanager
+def heavy_slot(role, purpose):
+    held = os.environ.get(HEAVY_HELD)
+    if held in map(str, slot_paths()) and lock_state(Path(held)) is not None:
+        yield dict(os.environ)
+        return
+    with hold(slot_paths(), role, "a heavy slot", purpose) as path:
+        yield dict(os.environ, **{HEAVY_HELD: str(path)})
+
+
+def read_json(path, empty):
+    try:
+        found = json.loads(Path(path).read_bytes().decode("utf-8"))
+    except (OSError, ValueError):
+        return empty
+    return found if isinstance(found, type(empty)) else empty
+
+
+def write_json(path, value):
+    # A reaped writer must not leave a truncated machine queue that reads back as empty.
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fresh = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    fresh.write_bytes(json.dumps(value, indent=1).encode("utf-8"))
+    os.replace(fresh, path)
+
+
+def build_cap():
+    value = os.environ.get(BUILD_CAP, "").strip()
+    if not value:
+        return None
+    if not value.isdigit() or int(value) < 1:
+        raise Refusal(f"{BUILD_CAP} {value}: not a whole number of at least 1")
+    return int(value)
+
+
+def build_lock(role, purpose):
+    return hold([slots_dir() / "builds.lock"], role, "the build count", purpose)
+
+
+def builds_store():
+    return slots_dir() / "builds.json"
+
+
+def queue_store():
+    return slots_dir() / "queue.json"
+
+
+def mains_store():
+    return slots_dir() / "main-sessions.json"
+
+
+@dataclasses.dataclass(frozen=True)
+class Waiting:
+    project: str
+    hash: str
+    name: str
+    role: str
+    entry: str
+    kind: str
+    trail: str
+    queued: str
+    held: str | None = None
+    caller: str | None = None
+
+    @property
+    def key(self):
+        return f"{self.hash} {self.name}"
+
+
+@dataclasses.dataclass(frozen=True)
+class Machine:
+    cap: int | None
+    builds: dict
+    queue: list
+    mains: dict
+    live: frozenset | None
+
+    def is_live(self, record):
+        return isinstance(record, dict) and record.get("session") in (self.live or ())
+
+    def eligible(self, entry):
+        return entry.held is None and self.is_live(self.mains.get(entry.hash))
+
+    def running(self, key):
+        return len([other for other, record in self.builds.items()
+                    if other != key and self.is_live(record)])
+
+    def replacing(self, key):
+        return self.is_live(self.builds.get(key))
+
+    def ahead(self, key):
+        # A launch replacing the work's own live session takes the place that session holds.
+        if self.replacing(key):
+            return 0
+        keys = [entry.key for entry in self.queue]
+        older = self.queue[:keys.index(key)] if key in keys else self.queue
+        return len([entry for entry in older if self.eligible(entry)])
+
+    def may_start(self, key):
+        return self.running(key) + self.ahead(key) < self.cap
+
+
+def build_key(project, name):
+    return f"{project.root_hash} {name}"
+
+
+def live_sessions(entries):
+    return {entry.get("sessionId") for entry in entries if entry.get("pid") is not None}
+
+
+def waiting(raw):
+    if not isinstance(raw, dict):
+        return None
+    fields = {field.name: raw.get(field.name) for field in dataclasses.fields(Waiting)}
+    optional = {name: value if isinstance(value, str) else None
+                for name, value in ((name, fields.pop(name)) for name in ("held", "caller"))}
+    if not all(isinstance(value, str) for value in fields.values()):
+        return None
+    return Waiting(**fields, **optional)
+
+
+def read_queue():
+    return [entry for entry in map(waiting, read_json(queue_store(), [])) if entry]
+
+
+def write_queue(entries):
+    ordered = sorted(entries, key=lambda entry: entry.queued)
+    write_json(queue_store(), [{field: value for field, value in dataclasses.asdict(entry).items()
+                                if value is not None} for entry in ordered])
+    return ordered
+
+
+def project_queue(project):
+    entries = read_queue()
+    old = project.old_queue_store
+    if not old.exists():
+        return entries
+    keys = {entry.key for entry in entries}
+    for raw in read_json(old, []):
+        found = waiting(dict(raw, project=project.root.as_posix(), hash=project.root_hash)) \
+            if isinstance(raw, dict) else None
+        if found and found.key not in keys:
+            entries.append(found)
+            keys.add(found.key)
+    entries = write_queue(entries)
+    old.unlink(missing_ok=True)
+    return entries
+
+
+def holds_line(record):
+    # A record from before the STATUS path was kept counts, and so does a STATUS that exists but
+    # cannot be parsed; a missing STATUS holds no line.
+    status = record.get("status") if isinstance(record, dict) else None
+    if not isinstance(status, str):
+        return True
+    if not Path(status).is_file():
+        return False
+    try:
+        works = current_works(read_text(status), status)
+    except Refusal:
+        return True
+    return any(work.name == record.get("name") for work in works)
+
+
+def read_machine(project, sessions, cap):
+    live = None if sessions is None else frozenset(live_sessions(sessions))
+    builds = {key: record for key, record in read_json(builds_store(), {}).items()
+              if holds_line(record)}
+    return Machine(cap, builds, project_queue(project), read_json(mains_store(), {}), live)
+
+
+def queued_why(machine, key):
+    if machine.live is None:
+        return (f"the session list is unavailable, so the count against the cap {machine.cap} "
+                f"({BUILD_CAP}) is unknown")
+    if machine.may_start(key):
+        return None
+    ahead = machine.ahead(key)
+    owed = f" and {ahead} older queued works owed a place" if ahead else ""
+    return (f"{machine.running(key)} build sessions running{owed}, at the cap {machine.cap} "
+            f"({BUILD_CAP})")
+
+
+def put(queue, project, name, role, call):
+    key = build_key(project, name)
+    kept = next((entry for entry in queue if entry.key == key), None)
+    call = dict(call, caller=call.get("caller") or (kept.caller if kept else None))
+    fresh = Waiting(project=project.root.as_posix(), hash=project.root_hash, name=name, role=role,
+                    queued=kept.queued if kept else stamp_now(), **call)
+    write_queue([fresh if entry.key == key else entry for entry in queue]
+                + ([] if kept else [fresh]))
+
+
+def drop(queue, key):
+    if any(entry.key == key for entry in queue):
+        write_queue([entry for entry in queue if entry.key != key])
+
+
+def note_build(project, name, session):
+    builds = read_json(builds_store(), {})
+    builds[build_key(project, name)] = {"project": project.root.as_posix(), "name": name,
+                                        "session": session,
+                                        "status": (project.root / project.status_rel).as_posix()}
+    write_json(builds_store(), builds)
+
+
+def queued_entry(project, name):
+    key = build_key(project, name)
+    return next((entry for entry in read_queue() if entry.key == key), None)
+
+
+def took_place(project, name, session):
+    note_build(project, name, session)
+    drop(project_queue(project), build_key(project, name))
+
+
+@contextlib.contextmanager
+def build_place(project, name, role, call, cap):
+    started = []
+    if cap is None:
+        yield started.append
+        for session in started:
+            with build_lock(role, f"{role} {name}"):
+                took_place(project, name, session)
+        return
+    with build_lock(role, f"{role} {name}"):
+        machine = read_machine(project, agents(), cap)
+        why = queued_why(machine, build_key(project, name))
+        if why:
+            put(machine.queue, project, name, role, call)
+            raise Queued(why)
+        yield started.append
+        for session in started:
+            took_place(project, name, session)
+
+
+def note_session(project, name, session, role):
+    with build_lock(role, f"{role} {name}"):
+        note_build(project, name, session)
+
+
+def dequeue(project, name, role):
+    with build_lock(role, f"{role} {name}"):
+        drop(project_queue(project), build_key(project, name))
+
+
+def mark_held(start, name, role, refusal):
+    try:
+        root, _ = find_root(start)
+    except Refusal:
+        return
+    key = f"{hash_of(root)} {name}"
+    if all(entry.key != key for entry in read_queue()):
+        return
+    with build_lock(role, f"{role} {name}"):
+        entries = read_queue()
+        if any(entry.key == key for entry in entries):
+            write_queue([dataclasses.replace(entry, held=refusal) if entry.key == key else entry
+                         for entry in entries])
+
+
+@contextlib.contextmanager
+def held_on_refusal(start, name, role):
+    try:
+        yield
+    except Refusal as refusal:
+        mark_held(start, name, role, str(refusal))
+        raise
+
+
+def register_main(project, session, role):
+    with build_lock(role, f"{role} main session"):
+        mains = read_json(mains_store(), {})
+        mains[project.root_hash] = {"project": project.root.as_posix(), "session": session}
+        write_json(mains_store(), mains)
+
+
+def queue_command(entry):
+    return " ".join([entry.role] + [f"--{field} {shlex.quote(getattr(entry, field))}"
+                                    for field in ("name", "entry", "kind", "trail")])
+
+
+def lock_line(project):
+    def shown(path):
+        holder = lock_state(path)
+        return "free" if holder is None else f"held by {holder}"
+    heavy = ", ".join(shown(path) for path in slot_paths())
+    return (f"locks · lander {shown(project.lander_lock)} · landing {shown(project.landing_lock)} "
+            f"· heavy {heavy}")
+
+
+def tool_argv(variable, name):
+    configured = os.environ.get(variable)
+    if configured:
+        return [sys.executable, configured] if configured.lower().endswith(".py") else [configured]
+    found = shutil.which(name)
+    return [found] if found else None
+
+
+def claude_argv():
+    return tool_argv("HARNESS_CLAUDE", "claude")
+
+
+def run_claude(args, cwd=None, timeout=LAUNCH_TIMEOUT):
+    argv = claude_argv()
+    if argv is None:
+        return None
+    limit = float(os.environ.get("HARNESS_CLAUDE_TIMEOUT") or timeout)
+    try:
+        return subprocess.run(argv + list(args), cwd=cwd, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
+                              timeout=limit)
+    except subprocess.TimeoutExpired:
+        raise Refusal(f"claude {args[0]} timed out after {limit:g} s") from None
+    except OSError:
+        return None
+
+
+def stop_session(ident, cwd=None):
+    short = ident[:SHORT_ID] if FULL_ID.fullmatch(ident) else ident
+    try:
+        result = run_claude(["stop", short], cwd=cwd, timeout=STOP_TIMEOUT)
+    except Refusal:
+        return False
+    return result is not None and result.returncode == 0
+
+
+def stop_sessions(entries, cwd=None):
+    stopped = []
+    for entry in entries:
+        finished = (entry.get("state") or entry.get("status")) in FINISHED_STATES
+        if finished and entry.get("pid") is None:
+            continue
+        ident = str(entry.get("id") or entry.get("sessionId"))
+        stopped.append((ident, stop_session(ident, cwd)))
+    return stopped
+
+
+def process_gone(pid):
+    if not 0 < pid < 2 ** 31:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except OSError:
+            pass
+        return False
+    api = kernel32()
+    handle = api.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return ctypes.get_last_error() == ERROR_INVALID_PARAMETER
+    try:
+        code = exit_code(api, handle)
+        return code is not None and code != STILL_ACTIVE
+    finally:
+        api.CloseHandle(handle)
+
+
+def kernel32():
+    global KERNEL32
+    if KERNEL32 is None:
+        api = ctypes.WinDLL("kernel32", use_last_error=True)
+        handle, dword, flag = wintypes.HANDLE, wintypes.DWORD, wintypes.BOOL
+        filetime = ctypes.POINTER(wintypes.FILETIME)
+        for name, args, result in (
+                ("OpenProcess", (dword, flag, dword), handle),
+                ("GetExitCodeProcess", (handle, ctypes.POINTER(dword)), flag),
+                ("CloseHandle", (handle,), flag),
+                ("CreateToolhelp32Snapshot", (dword, dword), handle),
+                ("Process32FirstW", (handle, ctypes.POINTER(ProcessEntry)), flag),
+                ("Process32NextW", (handle, ctypes.POINTER(ProcessEntry)), flag),
+                ("GetProcessTimes", (handle, filetime, filetime, filetime, filetime), flag),
+                ("TerminateProcess", (handle, wintypes.UINT), flag),
+                ("GetSystemTimeAsFileTime", (filetime,), None)):
+            function = getattr(api, name)
+            function.argtypes, function.restype = args, result
+        KERNEL32 = api
+    return KERNEL32
+
+
+def exit_code(api, handle):
+    code = wintypes.DWORD()
+    return code.value if api.GetExitCodeProcess(handle, ctypes.byref(code)) else None
+
+
+def now_filetime(api):
+    stamp = wintypes.FILETIME()
+    api.GetSystemTimeAsFileTime(ctypes.byref(stamp))
+    return stamp.dwHighDateTime << 32 | stamp.dwLowDateTime
+
+
+def process_parents(api):
+    snapshot = api.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snapshot in (None, ctypes.c_void_p(-1).value):
+        return {}
+    try:
+        entry = ProcessEntry()
+        entry.dwSize = ctypes.sizeof(entry)
+        parents = {}
+        listed = api.Process32FirstW(snapshot, ctypes.byref(entry))
+        while listed:
+            parents[entry.th32ProcessID] = entry.th32ParentProcessID
+            listed = api.Process32NextW(snapshot, ctypes.byref(entry))
+        return parents
+    finally:
+        api.CloseHandle(snapshot)
+
+
+def started_at(api, handle):
+    times = [wintypes.FILETIME() for _ in range(4)]
+    if not api.GetProcessTimes(handle, *map(ctypes.byref, times)):
+        return None
+    return times[0].dwHighDateTime << 32 | times[0].dwLowDateTime
+
+
+def open_descendants(api, root, born_by):
+    handle = api.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, root)
+    if not handle:
+        return []
+    try:
+        return walk_descendants(api, root, started_at(api, handle), born_by)
+    finally:
+        api.CloseHandle(handle)
+
+
+def walk_descendants(api, root, root_birth, born_by):
+    # A root born after the session started is another process that took a dead session's id.
+    if root_birth is None or root_birth >= (int(born_by) + 1 + FILETIME_EPOCH_MS) * 10000:
+        return []
+    born = {root: root_birth}
+    # A child born after the snapshot took the id of one that exited before it was opened.
+    snapshot = now_filetime(api)
+    children = {}
+    for child, parent in process_parents(api).items():
+        children.setdefault(parent, []).append(child)
+    held, frontier = [], [root]
+    while frontier:
+        parent = frontier.pop()
+        for child in children.get(parent, ()):
+            if child in born:
+                continue
+            handle = api.OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION,
+                                     False, child)
+            if not handle:
+                continue
+            birth = started_at(api, handle)
+            # A child born before its parent names a parent whose id the parent later reused.
+            if birth is None or not born[parent] <= birth <= snapshot:
+                api.CloseHandle(handle)
+                continue
+            born[child] = birth
+            held.append(handle)
+            frontier.append(child)
+    return held
+
+
+@contextlib.contextmanager
+def descendants(pid, born_by):
+    held = []
+    try:
+        if os.name == "nt" and isinstance(pid, int) and 0 < pid < 2 ** 31 \
+                and isinstance(born_by, (int, float)):
+            held = open_descendants(kernel32(), pid, born_by)
+        yield held
+    finally:
+        for handle in held:
+            kernel32().CloseHandle(handle)
+
+
+def end_processes(handles):
+    ended = 0
+    for handle in handles:
+        api = kernel32()
+        if exit_code(api, handle) == STILL_ACTIVE and api.TerminateProcess(handle, 1):
+            ended += 1
+    return ended
+
+
+def agents():
+    argv = claude_argv()
+    if argv is None:
+        return None
+    with tempfile.TemporaryFile() as out:
+        try:
+            result = subprocess.run(argv + ["agents", "--json", "--all"], stdout=out,
+                                    stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+                                    timeout=AGENTS_TIMEOUT)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if result.returncode:
+            return None
+        out.seek(0)
+        try:
+            entries = json.loads(out.read().decode("utf-8"))
+        except ValueError:
+            return None
+    if not isinstance(entries, list):
+        return None
+    return [entry for entry in entries if isinstance(entry, dict)]
+
+
+def sessions_at(entries, tree):
+    return [entry for entry in entries
+            if isinstance(entry.get("cwd"), str) and same_path(entry["cwd"], tree)]

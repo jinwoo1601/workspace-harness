@@ -1,0 +1,22 @@
+{
+  "name": "harness-base",
+  "owner": {
+    "name": "harness"
+  },
+  "metadata": {
+    "version": "2.0.0",
+    "description": "The harness's plugins: the kernel plugin and the optional domain plugins."
+  },
+  "plugins": [
+    {
+      "name": "harness",
+      "source": "./plugins/harness",
+      "description": "The harness's front half: name the work, design it, write its requirements, lock them. Its hooks guard memory writes and a subagent's git, file its agents' reports and check the project at session start."
+    },
+    {
+      "name": "harness-plastic",
+      "source": "./plugins/harness-plastic",
+      "description": "Optional: Plastic SCM's subagent guard, its own trees, their sweep and the landing call. The landing needs the harness plugin's landing lock and heavy-run cap."
+    }
+  ]
+}

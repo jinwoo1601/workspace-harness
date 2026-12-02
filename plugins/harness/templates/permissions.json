@@ -1,0 +1,22 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 \"<plugin root>/scripts/land.py\":*)",
+      "Bash(python3 \"<plugin root>/scripts/write.py\":*)",
+      "Bash(python3 \"<plugin root>/scripts/run.py\":*)",
+      "Bash(python3 \"<plugin root>/scripts/state.py\":*)",
+      "Bash(python3 \"<plugin root>/scripts/kernel.py\":*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(git -C * add *)",
+      "Bash(git -C * commit *)"
+    ],
+    "deny": [
+      "Bash(git commit --no-verify*)",
+      "Bash(git commit * --no-verify*)",
+      "Bash(git commit -n*)",
+      "Bash(git -C * commit *--no-verify*)",
+      "Bash(git -C * commit -n*)"
+    ]
+  }
+}

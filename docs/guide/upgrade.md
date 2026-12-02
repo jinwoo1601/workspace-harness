@@ -1,0 +1,58 @@
+# Upgrade the harness
+
+A machine's harness plugins come from the `harness-base` marketplace, a copy of the harness on your disk (see [Set up a machine](machine.md)). An upgrade moves three things, in this order: that copy, then the installed plugins, then each project's copy of the kernel. Each step reads what the one before it left, so take them in order.
+
+## 1. Update the marketplace copy
+
+Run `git pull` in the copy, then have Claude Code read the marketplace again:
+
+```sh
+claude plugin marketplace update harness-base
+```
+
+That second command updates a marketplace from its source; for a copy added by its path, as the README's install lines add it, the `git pull` is what moves the copy.
+
+**Left undone.** At a session's start in a harness project, the release check (see [Hooks and the doctor](hooks.md)) says `harness release check: <tag> is out; this marketplace clone holds <tag>.`, or `no release` in place of the second tag, and names the two update commands. It counts only tags of the form `v<major>.<minor>.<patch>` on the copy's git remote, and asks that remote at most once a day. It says nothing when the copy is not a git checkout of its own, when it has no remote, when the remote does not answer within a few seconds, or when the copy is a shallow clone whose head is not a release tag. The doctor does not report this step: it compares the installed plugins with the copy, and both are still the old version.
+
+## 2. Update the plugins
+
+Update `harness`, then each domain plugin the project uses, such as `harness-plastic`:
+
+```sh
+claude plugin update harness@harness-base
+claude plugin update harness-plastic@harness-base
+```
+
+Run them from the project's folder when the plugins are installed for the project, as a moved project's install lines do with `--scope project`. `claude plugin update` finds the scope itself, and `--scope` names it when you want to say which. An update applies from the next session, so start a new one.
+
+**Left undone.** At a session's start the doctor says `harness doctor: the harness plugin is at <old> and its marketplace harness-base holds <new>.` and gives the update as its fix, ending with "then start a new session". It says the same of each `harness-` domain plugin your settings enable. It compares the plugins' version numbers, so it is silent when the copy changed but the plugin's version did not.
+
+## 3. Refresh each project
+
+In each project, run the `kernel` call from the project's folder (or pass `--project <folder>`):
+
+```sh
+python3 "<path to your clone>/plugins/harness/scripts/kernel.py"
+```
+
+It rewrites the project's kernel copy, `.claude/rules/CONSTITUTION.md`, from the plugin's page, and removes from the project's `.claude/settings.json` each permission rule the harness has retired from its templates, naming each one it removes. `kernel.py --check` writes nothing and exits 1 when the copy is absent or differs.
+
+In a git project, install the pre-commit check again too. The installed hook records the plugin's version and the path of the check it runs, so an update leaves it stale. Install it from the installed plugin's folder, which Claude Code keeps in its config folder, such as `~/.claude/plugins/cache/harness-base/harness/<version>/`; the doctor's line names it in full:
+
+```sh
+python3 "<installed plugin folder>/scripts/precommit.py" --install
+```
+
+Installed from the copy instead, the hook names the copy's path, and the doctor at a session's start, which runs from the installed plugin, still calls it stale.
+
+**Left undone.** The doctor says the kernel copy differs from the plugin's page, with the `kernel` call as its fix. It says so only when the release changed the kernel page. Nothing reports a retired permission rule still in the project's settings. In a git project the doctor also says the pre-commit secret check is stale, with the install line as its fix.
+
+## Check it
+
+Start a new session in each project: the doctor runs at its start and prints nothing when all is well. To run it by hand, from the project's folder, use the installed plugin's folder, as for the pre-commit check:
+
+```sh
+python3 "<installed plugin folder>/scripts/doctor.py"
+```
+
+It prints `doctor: PASS` when nothing is left. Otherwise each line names a gap and its fix, including a `CLAUDE.md` section or slot that the new release asks for and the project does not hold yet. Run from the copy instead, it compares no plugin versions and calls a pre-commit check installed from the plugin's folder stale. The machine report, `machine.py` (see [Set up a machine](machine.md#read-the-machine-report)), shows when a release has moved pstack's pin. Moving pstack to it is yours (see [What only you do](human-acts.md#acts-outside-the-path)).

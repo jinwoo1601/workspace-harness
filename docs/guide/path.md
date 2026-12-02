@@ -1,0 +1,42 @@
+# The one path
+
+Every piece of work takes the same path. Kernel rules 1 to 5 hold its rules, and the harness-refactor design's section 4, *The model*, gives the reasons for its shape. This page follows one piece of work along it.
+
+```text
+G0 -> [explore] -> [design -> G1] -> [requirements -> G1] -> build -> land
+```
+
+## G0: name the work
+
+You tell the main session what you want. `/harness:g0-open` suggests a stage to start at and whether the work is code, and you settle both. Its step 1 says how it chooses. It hands the work to the `start` call with your words and the items the work takes, in one call. `start` writes the trail's `G0` rows with your words verbatim and its own UTC time, and files and takes the items in the same memory commit as the work's STATUS line. Where your words already say where the work enters and its kind, g0-open takes them without asking. On git, that call gives the work its own tree and branch. It always starts the work's background session, in auto permission mode with the model and effort from the project's `Build session` line, and adds its STATUS line, and a project with no version control runs the work in place (see [Parallel work](parallel.md)). Small work that enters at build goes on from `start` to the `launch` call, so its build starts at once.
+
+## Explore
+
+When you cannot yet say what you want, start at explore and try things with Claude Code in the work's tree, round after round. Kernel rule 3 sets what holds there and the three ways it ends.
+
+## Design and its lock
+
+`/harness:system-design-doc` works out the design from your words, with the `researcher` agent looking up outside facts. It asks you only the forks and taste calls your words leave open, has the `doc-writer` agent write the pages once, then shows you the finished doc once. The skill's steps name where each part is filed.
+
+`/harness:g1-lock` locks the design. Its step 3 says what counts as your lock word. A big design becomes backlog rows. At the lock, the skill's step 5 opens each row whose depends-on rows have landed, and the main session opens the rest as those land.
+
+## Requirements and their lock
+
+`/harness:requirements` writes the work's `requirements.md` the same way, asking only what its sources leave open. Each acceptance criterion names how it will be proven. Step 3 of that skill gives the three kinds of proof and when each one applies.
+
+`/harness:g1-lock` locks the requirements, and the lock lets the build start. The skill hands the doc to the `launch` call, and [The build](build.md) goes on from there. Once it starts, a build waits for you only at a criterion on the hold-list, or when it stops with `BLOCKED` (see [When things stop](stops.md)).
+
+## Small work
+
+A fix or a maintenance change can skip design and requirements and start at build. Step 1 of `/harness:g0-open` says what its contract and its grant are, and kernel rule 4 allows that grant. A build that finds the work bigger than that stops and asks for requirements.
+
+## G2 is evidence
+
+Kernel rule 2 says when work is accepted. In practice, you look at results after they land, not before.
+
+- **The look-list.** The landing note lists what you might want to look at, such as a page, a render or a screenshot, each with its evidence. Open it whenever you like.
+- **The hold-list.** Your project's `Hold-list` line names the only criteria a build waits for. Kernel rule 4 says what the build does at one.
+
+## Where things stand
+
+`/harness:orient` tells you in three lines where the current branch is and what to run next.

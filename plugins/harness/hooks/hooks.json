@@ -1,0 +1,86 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/write_guard.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|PowerShell|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/git_guard.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/leftover.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/resupply.py\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/doctor.py\" --hook",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/release.py\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "if ! command -v python3 >/dev/null 2>&1; then echo 'harness platform check: python3 is not a command here; the harness hooks cannot run on this machine. Fix: install Python 3 from python.org so python3 runs it (on Windows, turn off the Store python3 app alias). Tell the user this in your first reply.'; elif ! python3 -c 'import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)' </dev/null >/dev/null 2>&1; then echo 'harness platform check: python3 here is not a working Python 3 (such as the Windows Store stub); the harness hooks cannot run on this machine. Fix: install Python 3 from python.org so python3 runs it (on Windows, turn off the Store python3 app alias). Tell the user this in your first reply.'; fi",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "if ($env:OS -ne 'Windows_NT') { exit 0 }; $b = $env:CLAUDE_CODE_GIT_BASH_PATH; $found = [bool]($b -and (Test-Path -LiteralPath $b -PathType Leaf)); if (-not $found) { $g = Get-Command git -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; $found = [bool]($g -and (Test-Path -LiteralPath (Join-Path (Split-Path (Split-Path $g.Source)) 'bin\\bash.exe') -PathType Leaf)) }; if (-not $found) { $found = [bool]($env:ProgramFiles -and (Test-Path -LiteralPath (Join-Path $env:ProgramFiles 'Git\\bin\\bash.exe') -PathType Leaf)) }; if ($found) { exit 0 }; Write-Output 'harness platform check: Git Bash is not found; the harness hooks cannot run on this machine. Fix: install Git for Windows, or set CLAUDE_CODE_GIT_BASH_PATH to its bash.exe. Tell the user this in your first reply.'; $p = Get-Command python3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if (-not $p) { Write-Output 'harness platform check: python3 is not a command here; the harness hooks cannot run on this machine. Fix: install Python 3 from python.org so python3 runs it (on Windows, turn off the Store python3 app alias). Tell the user this in your first reply.' } else { & $p.Source -c 'import sys; sys.exit(0 if sys.version_info[0] == 3 else 1)' *> $null; if ($LASTEXITCODE -ne 0) { Write-Output 'harness platform check: python3 here is not a working Python 3 (such as the Windows Store stub); the harness hooks cannot run on this machine. Fix: install Python 3 from python.org so python3 runs it (on Windows, turn off the Store python3 app alias). Tell the user this in your first reply.' } }; exit 0",
+            "shell": "powershell",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/filer.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

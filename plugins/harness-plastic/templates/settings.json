@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 \"<plugin root>/scripts/land.py\":*)",
+      "Bash(python3 \"<plugin root>/scripts/sweep.py\":*)",
+      "Bash(cm checkin:*)",
+      "Bash(cm ci *)",
+      "Bash(cm undo:*)"
+    ]
+  }
+}

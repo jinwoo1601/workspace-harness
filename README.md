@@ -1,188 +1,78 @@
-# workspace-harness
+# Harness
 
 ## What it is
 
-workspace-harness is a set of rules, agents, skills and hooks you install into a Claude Code
-project, so that Claude works like a careful team: it decides on paper, then builds, then
-stops for your sign-off.
+The harness is a set of Claude Code plugins for one person who runs projects with Claude Code and wants the work built without sitting beside it. You say what the work is and you lock the documents that say what must hold. A builder session then builds, proves and lands the work on its own, and a main session tells you what landed and what is stuck. Every project on the harness carries the same one-page rule set, four short sections of its own facts in its `CLAUDE.md`, and the plugins it enables.
 
-It is for long work that runs over many sessions, where the decisions stay yours. On long work
-an agent left to itself improvises: it forgets what was decided earlier, changes a decision
-quietly, and declares its own work done. The harness writes each decision down, keeps it, and
-leaves the sign-off with you.
+## The one path
 
-## The idea
-
-**Write it down first.** A design, and then each feature's requirements, are written before
-anything is built. Docs that describe what was built come only after you accept it.
-
-**Three sign-offs are yours.** G0: you agree the scope. G1: you lock the design. G2: you
-accept the finished feature. Claude never passes one on its own judgment.
-
-**Locked stays locked.** A locked decision is never changed quietly. If building shows it was
-wrong, the work stops, and the design is reopened, amended and locked by you again.
-
-**One session leads.** The Claude Code session you talk to is called the PM. It runs skills;
-a skill hands each narrow job to an agent with a written brief, and the agent reports back.
+All work runs on one path. The stages in brackets are yours to use or skip.
 
 ```text
-you                 rule at the three sign-offs
-└─▶ PM              your Claude Code session; runs skills
-    └─▶ skill       hands each narrow job to an agent, with a brief
-        └─▶ agents  do the job and report back; they start no other agents
+G0 -> [explore] -> [design -> G1] -> [requirements -> G1] -> build -> land
 ```
 
-**Nothing is guessed.** Each project answers a set of questions about itself, called bindings:
-where its docs live, how it uses version control, which checks it runs. A skill that finds a
-question unanswered stops and says so.
+- **G0.** You name the work in the main session. The session proposes where it enters and whether it is code, and you confirm. Work from a locked design gets no proposal and enters at requirements (kernel rule 2).
+- **Explore.** You iterate with Claude Code in the work's own tree until you know what you want. Nothing runs unattended there.
+- **Design and requirements.** A session drafts the doc with you. G1 is your lock, and only your word gives it (kernel rule 2). A locked design is broken into pieces of work. A locked requirements doc becomes the build's contract.
+- **Build and land.** After you lock the requirements, the build runs without you (kernel rule 4). A builder session starts in the work's own tree, builds the work, proves each acceptance criterion by the proof it names (a run, an independent agent's verdict, or you), gets a verdict on the whole from an agent that did not write it, and has the project's full check run on the tree it lands (under the local rule the landing call runs it), or under the forge rule opens its pull request. It tells the main session `BUILDING` when it starts, so the main session watches it, and at its end it reports one line, `FINISHED` or `BLOCKED`. pstack builds code; bare Claude Code builds everything else.
+- **Small work.** A fix or a maintenance change can go straight to build, with no requirements doc. Step 1 of `/harness:g0-open` and kernel rule 4 say what stands in for one.
+- **G2 is evidence, not a meeting** (kernel rule 2). The work is accepted when every criterion is proven. A landing waits for you in two cases only: a criterion is on the project's hold-list, a line in its `CLAUDE.md` naming what only you can judge; or the work came from explore with no locked criteria, so your word accepts it. Separately, a project that lands by pull request and names a person in its `Who merges` line leaves the merge to that person (see [Landing](docs/guide/landing.md#the-forge-rule)). Anything else you might want to see goes on a look-list in the landing note, for you to open when you choose.
 
-**Rules are enforced, not only asked.** Hooks block a breach that would be silent or final,
-and a validator checks the structure; written rules cover only what takes judgment.
+## Install
 
-**Small fixes take the light lane.** Issue and maintenance work skips G0 and G1, is still
-reviewed, and closes at G2 on your ruling, or by class where the binding delegates it.
+A machine needs Claude Code's CLI, Python 3 on the path as `python3`, git for any project that uses it, and Git Bash on Windows. Native Windows is proven. macOS and Linux are not yet proven.
 
-## What's in it
+Put a copy of this repository on your machine. It is the `harness-base` marketplace. Then run these lines, with your copy's path in place of the placeholder:
 
-In the release you clone:
-
-- `CONSTITUTION.md`: the workflow above, in full. Every project loads a copy it does not edit.
-- Packs: bundles of agents, skills, hooks and references. `core` goes into every project;
-  each other pack adds a track of work or a tool. `harness.py list` names them.
-- Presets: named lists of packs to start a project from.
-- `scripts/harness.py`: the tool behind `list`, `scaffold`, `doctor`, `upgrade` and `automode`.
-
-In each project:
-
-- `.claude/`: the agents, skills, rules and settings composed from your packs.
-- `.claude/bindings/`: your project's answers, one file for each pack that asks questions.
-- `CLAUDE.md`: how your project applies the workflow. The harness rewrites the block between
-  its `harness:managed` markers.
-- `memory/STATUS.md`: the state your session carries from one session to the next.
-
-You edit the bindings, `CLAUDE.md` outside that block, and your own docs and code. You don't
-edit the rest of `.claude/`, which `scaffold` writes and `upgrade` rewrites, or the release
-clone (see Changing the harness, below).
-
-## Working with it
-
-Once the walkthrough below is done, you talk to Claude Code in plain words, and the session
-picks the skill. Which skills you have depends on your packs. A typical run:
-
-- "Where are we?" The session says where things stand and names the next step.
-- "Start a design topic." You agree its scope (G0). The session lays out the choices and you
-  decide them. "Lock the design" (G1) locks it and breaks it into a backlog of features.
-- "Open a new feature", for each feature in the backlog: you agree its scope (G0); then come
-  its requirements, its architecture, and a plan for each phase. "Implement phase N" builds a
-  phase; a review follows; "Accept the feature" (G2) closes it.
-- "Tackle an issue." A small fix runs in the light lane and closes at G2 or by class.
-- Long work spans sessions: each writes a handoff brief that the next one starts from.
-- For more depth, see the guide: [guide/README.md](guide/README.md).
-
-## Setup
-
-Supported: Windows, with Claude Code's Git Bash. macOS and Linux are untested and unsupported.
-
-You need:
-
-- Git for Windows, installed with its defaults.
-- Python 3.12 or newer, from python.org. Not the Microsoft Store Python: it has no `py`
-  launcher. The harness starts Python as `py`, so the installer's "Add python.exe to PATH" box
-  may stay unchecked.
-- PyYAML and jsonschema:
-
-  ```bash
-  py -m pip install pyyaml jsonschema
-  ```
-
-- Claude Code.
-
-## Getting a release
-
-Clone one release tag:
-
-```bash
-git clone --branch vX.Y.Z --depth 1 <url>
+```sh
+claude plugin marketplace add "<path to your clone>"
+claude plugin install harness@harness-base
+claude plugin marketplace add cursor/plugins#4dd1d05818d19792e7cd6e818f1667f95f7e1dbe
+claude plugin install pstack@cursor-plugins
 ```
 
-`<url>` is `https://github.com/jinwoo1601/workspace-harness.git`, and `vX.Y.Z` is the release
-you want. Below, `<clone>` is the folder this makes and `<project>` is your project's folder.
+The third line adds pstack's own marketplace at the commit the harness is pinned to. Next, run `/pstack:setup-pstack` once in any Claude Code session to write pstack's model file. Then check the machine:
 
-Create a project from a preset (`list` names the presets):
-
-```bash
-py <clone>/scripts/harness.py list
-py <clone>/scripts/harness.py scaffold <project> --preset <name>
+```sh
+python3 "<path to your clone>/plugins/harness/scripts/machine.py"
 ```
 
-To add the harness to a folder that already has content, add `--adopt` to `scaffold`.
+That report writes nothing. A line marked `missing` or `mismatch` ends with its fix, a command or a skill, and its last line reads `machine: ready` when nothing is left to fix.
 
-To update, check out a newer tag in the clone:
+The domain plugin `harness-plastic` is chosen per project. `/harness:new-project` asks whether a project uses it, and a new project's install lines include it.
 
-```bash
-git fetch --depth 1 origin tag vX.Y.Z
-git checkout vX.Y.Z
-```
+## Start a project
 
-Then upgrade each project, with `--dry-run` first to see what would change:
+Open Claude Code and run `/harness:new-project`. It shows the machine report first and then asks for the project's folder:
 
-```bash
-py <clone>/scripts/harness.py upgrade --root <project> --dry-run
-py <clone>/scripts/harness.py upgrade --root <project>
-```
+- For a new, empty folder, it asks the project's facts, whether it uses the domain plugin and whether it builds code. Once you agree to every answer, the `scaffold` call writes the project.
+- A folder that already holds files but never ran the harness is not served yet: `scaffold` refuses it.
+- For a project on the old 1.x harness, it plans the move with the `migrate` call, shows what goes and what stays, and applies the move only on your word, after writing an undo archive.
 
-`doctor` warns `AUTOMODE` until your Claude Code auto mode settings hold the entries your
-packs add. Run the `automode` command the warning names. Without `--apply` it prints the
-entries and their diff and writes nothing:
+Then run the project's install lines from its folder. For a new folder, `scaffold` prints them. For a moved project, [the guide's migration page](docs/guide/migrate.md#install-the-plugins-for-the-project) gives them. Open Claude Code there and type `/harness:main`: that makes the session the project's main session, and nothing else does, opening Claude Code included. Begin each main session that way, at the project's main checkout ([The main session](docs/guide/main-session.md#begin-with-harnessmain)). Name your first piece of work to it and the path starts at G0.
 
-```bash
-py <clone>/scripts/harness.py automode --root <project>
-py <clone>/scripts/harness.py automode --root <project> --apply
-```
+## The principles
 
-Run the `--apply` line in your own terminal: Claude Code's shell refuses it. It rewrites your
-user settings file, `~/.claude/settings.json`: `autoMode.allow` and `autoMode.environment`
-start with `"$defaults"` and the harness's entries, each beginning `Harness:`, and your own
-entries and the rest of the file are kept. Use the `--root` the warning names: `<project>`, or
-the folder above it when that folder is a project too. Then run `claude auto-mode critique`.
-Run it again whenever `doctor` warns `AUTOMODE`, for example after an `upgrade`.
+These are the tests a change to the harness itself must pass, most important first. The [foundation doc](docs/foundation.md) explains each one.
 
-## Walkthrough: a fresh Windows machine
+1. Bare Claude Code is the baseline.
+2. Standardise the contract, not the builder.
+3. Single source of truth.
+4. Every rule names its enforcer and its cost; defaults lean light.
+5. Skills orchestrate, agents execute.
+6. Deterministic where mechanical, intelligent where judgmental.
+7. The constitution says what, `CLAUDE.md` says how, plugins say who.
+8. A project's facts are stated, never improvised.
+9. Composition over variants.
+10. Self-sufficient handoffs.
+11. Least privilege is structural.
 
-1. Install the tools under Setup.
-2. Check Python: `py --version` prints 3.12 or newer.
-3. Install the packages: `py -m pip install pyyaml jsonschema`.
-4. Clone a release: `git clone --branch vX.Y.Z --depth 1 <url>`.
-5. List the packs and presets: `py <clone>/scripts/harness.py list`.
-6. Create a project: `py <clone>/scripts/harness.py scaffold <project> --preset <name>`. It
-   prints the bindings to fill.
-7. Check it: `py <clone>/scripts/harness.py doctor --root <project>`. It names each binding
-   still to fill and ends `doctor: FAIL`, exiting non-zero, until they are filled. An
-   `AUTOMODE` warning there clears in step 9.
-8. Open Claude Code in `<project>` and fill the bindings `doctor` named.
-9. Run `doctor` again. If it warns `AUTOMODE`, run the `automode` line it names in your own
-   terminal, as described under Getting a release.
+## Read next
 
-Notes:
-
-- On a fresh machine `python3` is the Microsoft Store alias, which exits 49 without running
-  anything. The harness starts Python as `py`, never as `python3`.
-
-## Changing the harness
-
-Do not edit the clone: local edits break the next tag checkout. `promote`, which copies a file
-from a project into the harness, writes into the clone, so it is not supported against a
-release clone. To change the harness, fork it, and use `promote` in your fork.
-
-## Issues and pull requests
-
-Issues are for bug reports. Pull requests are not taken.
-
-## Known limitations
-
-- B132: the harness's guards fall open only with `CLAUDE_PROJECT_DIR` unset, which Claude Code
-  always sets.
-
-## License
-
-MIT; see `LICENSE`.
+- [The guide](docs/guide/README.md) explains each part of the path and points to the rule, skill or call that holds it.
+- [Upgrade the harness](docs/guide/upgrade.md) gives a new release's steps in order: the marketplace copy, the plugins, then each project.
+- [The kernel page](plugins/harness/kernel/CONSTITUTION.md) is the one page of rules every project loads.
+- [The foundation doc](docs/foundation.md) is for anyone changing the harness itself.
+- [CHANGELOG.md](CHANGELOG.md) lists each change, newest first.
+- The 1.x harness (`core/`, `packs/`, the old scripts in `scripts/` and the reference in `docs/wiki/`) was removed at 2.0.0 and is not part of this release.
