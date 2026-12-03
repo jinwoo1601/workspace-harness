@@ -40,7 +40,7 @@ py "<path to your clone>/plugins/harness/scripts/machine.py"
 
 That report writes nothing. A line marked `missing` or `mismatch` ends with its fix, a command or a skill, and its last line reads `machine: ready` when nothing is left to fix.
 
-The domain plugin `harness-plastic` is chosen per project. `/harness:new-project` asks whether a project uses it, and a new project's install lines include it.
+The domain plugin `harness-plastic` is chosen per project. `/harness:new-project` asks whether a project uses it, and a new project's settings enable it.
 
 ## Start a project
 
@@ -50,7 +50,7 @@ Open Claude Code and run `/harness:new-project`. It shows the machine report fir
 - A folder that already holds files but never ran the harness is not served yet: `scaffold` refuses it.
 - For a project on the old 1.x harness, it plans the move with the `migrate` call, shows what goes and what stays, and applies the move only on your word, after writing an undo archive.
 
-Then run the project's install lines from its folder. For a new folder, `scaffold` prints them. For a moved project, [the guide's migration page](docs/guide/migrate.md#install-the-plugins-for-the-project) gives them. Open Claude Code there and type `/harness:main`: that makes the session the project's main session, and nothing else does, opening Claude Code included. Begin each main session that way, at the project's main checkout ([The main session](docs/guide/main-session.md#begin-with-harnessmain)). Name your first piece of work to it and the path starts at G0.
+The project's settings declare its marketplaces and enable its plugins, so they load when a session opens in its folder. The call prints an install line only for a step those settings do not cover. If a session there does not load the plugins, [the guide's migration page](docs/guide/migrate.md#install-the-plugins-for-the-project) gives the lines to run. Open Claude Code in the project's folder and type `/harness:main`: that makes the session the project's main session, and nothing else does, opening Claude Code included. Begin each main session that way, at the project's main checkout ([The main session](docs/guide/main-session.md#begin-with-harnessmain)). Name your first piece of work to it and the path starts at G0.
 
 ## The principles
 

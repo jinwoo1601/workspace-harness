@@ -12,7 +12,7 @@ The pin is the harness's choice, held in the `PSTACK_PIN` and `PSTACK_SOURCE` va
 
 Install `harness` and `pstack` for your user, as the README shows. That makes `/harness:new-project` available in any folder. Outside a harness project, the `harness` plugin's hooks print nothing but the platform check (see [Hooks and the doctor](hooks.md)).
 
-The domain plugins are not installed for the whole machine. Each project enables the ones it uses with `--scope project` lines: the ones `scaffold` prints for a new folder, or the ones in [Move an old project](migrate.md#install-the-plugins-for-the-project) for a moved one. [The domain plugins](domain-plugins.md) says what each one adds.
+The domain plugins are not installed for the whole machine. Each project enables the ones it uses in its own `.claude/settings.json`, which `scaffold` or `migrate` writes, and they load when a session opens in the project's folder. [Move an old project](migrate.md#install-the-plugins-for-the-project) gives the `--scope project` lines for a session that does not load them. [The domain plugins](domain-plugins.md) says what each one adds.
 
 ## Set pstack's models once
 
@@ -40,6 +40,6 @@ The `machine` call reports the setup and writes nothing:
 py "<path to your clone>/plugins/harness/scripts/machine.py"
 ```
 
-It prints one line for each of four things: the `harness-base` marketplace, the `cursor-plugins` marketplace, pstack against its pin, and pstack's model file. Each line says `ok`, `missing` or `mismatch`. A line that is not `ok` ends with the command or skill that fixes it. The last line is `machine: ready` with exit code 0, or `machine: N to fix` with exit code 1. If Claude Code's CLI is not found or cannot list its plugins, the last line is a `machine: refused:` line naming why, with exit code 1.
+It prints one line for each of four things: the `harness-base` marketplace, the `cursor-plugins` marketplace, pstack against its pin, and pstack's model file. Each line says `ok`, `missing` or `mismatch`. A line that is not `ok` ends with the command or skill that fixes it. When the `harness-base` marketplace is a local clone, one more `ok new-project folder` line names `<clone>/<Name>`, the folder `/harness:new-project` offers for a new project. The last line is `machine: ready` with exit code 0, or `machine: N to fix` with exit code 1. If Claude Code's CLI is not found or cannot list its plugins, the last line is a `machine: refused:` line naming why, with exit code 1.
 
 `/harness:new-project` shows the same report first. Step 1 of that skill says when it may run a fix.

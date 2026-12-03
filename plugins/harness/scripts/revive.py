@@ -108,6 +108,20 @@ def reported(seen):
     return line.startswith("BLOCKED - ") and not seen.ruled
 
 
+def forge_reported(project, work):
+    place = launch.place_of(project, work)
+    if project.facts.need(common.LANDING_RULE) != "forge" or place is None or not work.trail \
+            or not (place / work.trail).is_file():
+        return False
+    try:
+        rows = common.trail_rows(place / work.trail)
+    except Refusal:
+        return False
+    reports = [row for row in rows if row.phase == "report"]
+    line = report.parse(report.decision_line(reports[-1]), project) if reports else None
+    return line is not None and line.rule == "forge"
+
+
 def record_row(project, seen, decision, why, evidence, result):
     work = seen.work
     common.append_row(seen.place / work.trail, "revive", decision, why, evidence, result,
@@ -192,9 +206,8 @@ def fresh(project, work, entries, branches, now):
 
 
 def merged_note(work, line, today):
-    folder = launch.folder_of(work.trail)
     summary = [f"- Pull request {line.fields['url']} merged.",
-               f"- Landing note: `{folder}/landing.md`.", f"- Trail: `{work.trail}`."]
+               f"- Note: `{line.fields['note']}`.", f"- Trail: `{work.trail}`."]
     sections = [f"# {today.isoformat()} - revive - {work.name} merged", "## Summary",
                 "\n".join(summary), "## Changes", "None.", "## Decisions", "None.",
                 "## Open issues", "None."]
@@ -212,20 +225,28 @@ def settle(project, seen):
         return True
     work = seen.work
     today = datetime.date.today()
-    edits = [write.Edit("remove-entry", (work.name,)),
-             write.Edit("note", (), merged_note(work, line, today), "the merge's note entry")]
     with common.landing_lock(project, ROLE, f"revive {work.name} merged"):
         if not callable(getattr(project.vc, "take_forge_main", None)):
             raise Refusal(f"Landing rule forge with System {project.system}: only git takes a "
                           f"forge's main in")
         project.vc.gate(project, [])
         taken, how = project.vc.take_forge_main(project)
+        head = common.git(project.root, "rev-parse", f"refs/heads/{project.main}")
+        edits = [write.Edit("remove-entry", (work.name,)),
+                 write.Edit("landed", (project.vc.short(head), work.name, line.fields["url"])),
+                 write.Edit("note", (), merged_note(work, line, today), "the merge's note entry")]
         write.apply(project, edits, f"memory: {work.name} merged", today)
     report.mark(project, line)
     common.say(ROLE, f"{work.name} pull request {line.fields['url']} merged; {taken} taken into "
                      f"{project.main} ({how}); STATUS line removed; push it: "
                      f"{project.vc.push_command(project)}")
-    for row, rel in report.freed(project, work.name):
+    still = report.named_line(project, work.name)
+    if still is not None:
+        common.say(ROLE, still)
+    rows = report.freed(project, work.name)
+    names = {row.name for row, _ in rows}
+    rows += [(row, rel) for row, rel in report.design_rows(project, work) if row.name not in names]
+    for row, rel in rows:
         common.say(ROLE, report.open_line(row, rel))
 
 
@@ -407,7 +428,8 @@ def watch_needed(project):
     trees = []
     for work in common.current_works(project.status_text(),
                                      str(project.root / project.status_rel)):
-        if not work.started or not launch.is_build(project, work):
+        if not work.started or not (launch.is_build(project, work)
+                                    or forge_reported(project, work)):
             continue
         place = launch.place_of(project, work)
         try:
@@ -469,7 +491,7 @@ def main():
     for work in works:
         if not work.started:
             continue
-        if not launch.is_build(project, work):
+        if not (launch.is_build(project, work) or forge_reported(project, work)):
             if work.session and waiting(next((entry for entry in entries
                                               if entry.get("sessionId") == work.session), None)):
                 said.tell(work, waiting_notice(work))

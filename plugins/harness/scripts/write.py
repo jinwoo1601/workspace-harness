@@ -129,15 +129,19 @@ def names(text, slug):
     return re.search(rf"(?<![a-z0-9-]){re.escape(slug)}(?![a-z0-9-])", text) is not None
 
 
-def status_naming(text, slug, source):
+def status_keys(text, name, source):
     lines = text.split("\n")
     start, end = common.current_span(lines, source)
-    key = None
+    keys, key = [], None
     for line in lines[start:end]:
         key = common.line_key(line) or key
-        if key is not None and names(line, slug):
-            return key
-    return None
+        if key is not None and key not in keys and names(common.without_landed(line), name):
+            keys.append(key)
+    return keys
+
+
+def status_naming(text, slug, source):
+    return next(iter(status_keys(text, slug, source)), None)
 
 
 def set_status(text, value):
@@ -217,6 +221,18 @@ def remove_entry_edit(draft, edit):
     check_key(key)
     rel, status = draft.status()
     draft.put(rel, common.change_current(status, key, None, draft.today, draft.shown(rel)))
+
+
+def landed_edit(draft, edit):
+    head, work, url = edit.values
+    rel, status = draft.status()
+    key = draft.project.main
+    lines = status.split("\n")
+    start, end = common.current_span(lines, draft.shown(rel))
+    rest = next((common.free_text(line) for line in lines[start:end]
+                 if common.line_key(line) == key), "")
+    line = f"- **`{key}`**: {common.landed_form(head, work, url)}" + (f"; {rest}" if rest else "")
+    draft.put(rel, common.change_current(status, key, line, draft.today, draft.shown(rel)))
 
 
 def note_edit(draft, edit):
@@ -303,7 +319,8 @@ def status_edit(draft, edit):
     draft.put(draft.project.status_rel, edit.text)
 
 
-HANDLERS = {**{kind: handler for kind, (_, handler) in EDITS.items()}, "status": status_edit}
+HANDLERS = {**{kind: handler for kind, (_, handler) in EDITS.items()}, "status": status_edit,
+            "landed": landed_edit}
 
 
 def plan(project, edits, day, today):

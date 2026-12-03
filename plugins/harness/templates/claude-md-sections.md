@@ -23,5 +23,5 @@ These four sections hold a project's facts for the harness. Copy them into the p
 ## Sessions
 
 - Memory: <where STATUS, the dated notes and the items live>
-- Trees: <native; one checkout, for a project that runs one thing at a time in its one checkout; or where the project keeps its own trees>
-- Build session: <the model and effort each work session and build session is launched with>
+- Trees: <native, the one value System git takes; one checkout, for a project with no version control that runs one thing at a time in its one checkout; or where the project keeps its own trees>
+- Build session: <the model each work session and build session is launched with, then optionally its effort, one of low, medium, high, xhigh or max, such as opus xhigh>

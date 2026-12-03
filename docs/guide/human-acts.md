@@ -10,7 +10,7 @@ Your words at G0 and G1, your verdict on a held criterion, and your ruling on a 
 
 Kernel rule 6 lists the acts no session or build takes without your word, a release among them. More come from `/harness:new-project`, for example:
 
-- Setup writes nothing before you agree to every answer, and a migration's apply step and the printed install commands run only on your word (its steps 4 and 5).
+- Setup writes nothing before you agree to every answer, and a migration's apply step runs only on your word (its step 4). An install step the call prints because the project's settings do not cover it also runs only on your word (step 5); a new project's settings cover them all, so normally there is none.
 - A session runs a fix from the [machine report](machine.md#read-the-machine-report) only on your yes in that session (step 1 of `/harness:new-project`).
 - Moving pstack's pin is yours (the same step).
 

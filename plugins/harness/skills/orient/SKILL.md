@@ -12,3 +12,5 @@ Reply in at most three lines.
 1. The branch, or the main checkout, and its STATUS line, or `no STATUS line`. A branch and a STATUS line that disagree are named as a mismatch, never fixed.
 2. The stage and what happened last, from STATUS and the dated note.
 3. The next step, one of `/harness:g0-open`, `/harness:system-design-doc`, `/harness:requirements` and `/harness:g1-lock`, or, past a requirements lock, the build.
+
+Where System is `git`, also run the `state` call, `py "${CLAUDE_PLUGIN_ROOT}/scripts/state.py"` on Windows or with `python3` in place of `py` elsewhere, and after the three lines give each line it prints that starts `orphan trail `, as printed. A start that died before its STATUS line or queue entry leaves such a trail, and nothing else shows it.

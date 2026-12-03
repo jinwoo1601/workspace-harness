@@ -22,7 +22,6 @@ SLOTS = (common.SYSTEM, common.MEMORY, common.BUILD_SESSION)
 GIT_SLOTS = (common.MAIN, common.TREES)
 ENTRIES = ("explore", "design", "requirements", "build")
 KINDS = ("development", "not")
-EFFORTS = ("low", "medium", "high", "xhigh", "max")
 LAUNCH_MISSING = "missing call: launch, the build launch call"
 FULL_ID_TRIES = 10
 FIRST_TURN_WAIT = "HARNESS_FIRST_TURN_WAIT"
@@ -51,10 +50,9 @@ def first_prompt(entry, name, trail, tree):
 
 def session_options(project):
     value = project.facts.need(common.BUILD_SESSION)
-    words = value.split()
-    if not 1 <= len(words) <= 2 or len(words) == 2 and words[1] not in EFFORTS:
-        raise Refusal(f"Build session {value}: not <model> or <model> <effort>, the effort one of "
-                      f"{', '.join(EFFORTS)}, in {project.facts.path}")
+    words = common.session_words(value)
+    if words is None:
+        raise Refusal(f"Build session {value}: {common.SESSION_FORM}, in {project.facts.path}")
     options = ["--permission-mode", "auto", "--model", words[0]]
     return options + (["--effort", words[1]] if len(words) == 2 else [])
 

@@ -53,7 +53,7 @@ def unstage(project, place, rels):
 
 def place(project, name, role):
     trees = project.facts.need(common.TREES)
-    if trees != "native":
+    if not common.native_trees("git", trees):
         raise Refusal(f"Trees {trees}: {role} makes native trees only")
     return project.root / ".claude" / "worktrees" / name, f"worktree-{name}"
 

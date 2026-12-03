@@ -16,7 +16,6 @@ import project
 from common import Refusal
 
 ROLE = "scaffold"
-SYSTEMS = ("git", "plastic", "none")
 METADATA = (".git", ".plastic")
 
 
@@ -27,7 +26,7 @@ class Plan:
     system: str
     main: str
     files: tuple
-    commands: tuple
+    installs: tuple
 
 
 def check_target(target):
@@ -60,12 +59,12 @@ def memory_rel(value):
     return rel
 
 
-def check_git(target, main):
+def check_git(target, main, fresh):
     if shutil.which("git") is None:
         raise Refusal("System git, but git is not found")
     if common.run_git(Path.cwd(), "check-ref-format", "--branch", main).returncode:
         raise Refusal(f"slot Version control / Main branch {main!r}: not a valid git branch name")
-    if not (target / ".git").exists():
+    if not fresh or not (target / ".git").exists():
         return
     if common.commit_of(target, "HEAD"):
         raise Refusal(f"target {target}: its git repository already has commits; scaffold makes "
@@ -74,6 +73,22 @@ def check_git(target, main):
     if branch != main:
         raise Refusal(f"target {target}: its git repository is on {branch}, not the Main branch "
                       f"{main}")
+
+
+def check_facts(target, facts, fresh=True, before=()):
+    system = facts[common.SYSTEM]
+    if system not in common.SYSTEMS:
+        raise Refusal(f"slot Version control / System {system!r}: not one of "
+                      f"{', '.join(common.SYSTEMS)}")
+    if system == "git":
+        check_git(target, facts[common.MAIN], fresh)
+    if system == "plastic" and not (target / ".plastic").is_dir():
+        raise Refusal(f"System plastic, but {target} is not a Plastic workspace (no .plastic "
+                      f"folder); making one needs a server the human runs")
+    faults = [text for _, text in common.slot_faults(facts) if text not in before]
+    if faults:
+        raise Refusal("; ".join(faults))
+    return memory_rel(facts.get(common.MEMORY, ""))
 
 
 def plan(target, answers, marketplace):
@@ -100,17 +115,8 @@ def plan(target, answers, marketplace):
         raise Refusal(f"the answers in {answers.path} name slots the sections do not hold: "
                       f"{', '.join(unknown)}")
     facts = {key: common.slot_value(value.text) for key, value in values.items()}
-    system = facts[common.SYSTEM]
-    if system not in SYSTEMS:
-        raise Refusal(f"slot Version control / System {system!r}: not one of "
-                      f"{', '.join(SYSTEMS)}")
-    main = facts[common.MAIN]
-    if system == "git":
-        check_git(target, main)
-    if system == "plastic" and not (target / ".plastic").is_dir():
-        raise Refusal(f"System plastic, but {target} is not a Plastic workspace (no .plastic "
-                      f"folder); making one needs a server the human runs")
-    memory = memory_rel(facts[common.MEMORY])
+    memory = check_facts(target, facts)
+    system, main = facts[common.SYSTEM], facts[common.MAIN]
     one_checkout = facts[common.TREES] == project.ONE_CHECKOUT
     settings = project.plugin_settings(marketplace, plugins, answers.development, one_checkout)
     status = project.empty_status(answers.name, datetime.date.today())
@@ -118,8 +124,8 @@ def plan(target, answers, marketplace):
              (project.SETTINGS_REL, project.dump_json(settings)),
              (project.KERNEL_REL, None),
              (Path(*memory.parts) / "STATUS.md", status))
-    commands = project.install_commands(marketplace, plugins, answers.development)
-    return Plan(target, answers.name, system, main, files, tuple(commands))
+    installs = project.install_commands(settings, marketplace, plugins, answers.development)
+    return Plan(target, answers.name, system, main, files, tuple(installs))
 
 
 def first_missing(path):
@@ -205,8 +211,8 @@ def main():
     if commit:
         common.say(ROLE, f"committed {commit} on {built.main}: the first commit, "
                          f"{len(written)} files")
-    for command in built.commands:
-        common.say(ROLE, f"install from {target.as_posix()}: {command}")
+    for line in project.install_lines(built.installs, target.as_posix()):
+        common.say(ROLE, line)
     return 0
 
 

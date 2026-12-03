@@ -23,7 +23,7 @@ claude plugin update harness@harness-base
 claude plugin update harness-plastic@harness-base
 ```
 
-Run them from the project's folder when the plugins are installed for the project, as a moved project's install lines do with `--scope project`. `claude plugin update` finds the scope itself, and `--scope` names it when you want to say which. An update applies from the next session, so start a new one.
+Run them from the project's folder when the plugins are installed for the project, as the fallback lines in [Install the plugins for the project](migrate.md#install-the-plugins-for-the-project) install them with `--scope project`. `claude plugin update` finds the scope itself, and `--scope` names it when you want to say which. An update applies from the next session, so start a new one.
 
 **Left undone.** At a session's start the doctor says `harness doctor: the harness plugin is at <old> and its marketplace harness-base holds <new>.` and gives the update as its fix, ending with "then start a new session". It says the same of each `harness-` domain plugin your settings enable. It compares the plugins' version numbers, so it is silent when the copy changed but the plugin's version did not.
 

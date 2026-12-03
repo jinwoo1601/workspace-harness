@@ -24,7 +24,7 @@ SLOTS = (common.SYSTEM, common.MEMORY, common.LANDING_RULE, common.DESIGN_DOCS,
 GIT_SLOTS = (common.MAIN,)
 FORGE_TIMEOUT = 60
 STORE = "reports"
-TRAIL = "trail.md"
+TRAIL = common.TRAIL
 NAME = common.SLUG.pattern
 LANDED_BY_LAND = "landed by land"
 LOCAL_ROW = re.compile(rf"FINISHED - (?P<name>{NAME}); {LANDED_BY_LAND}; note (?P<note>.+)")
@@ -354,9 +354,7 @@ def requirements_trail(project, name):
     return f"{folder.rstrip('/')}/{TRAIL}"
 
 
-def freed(project, name):
-    view = main_view(project)
-    base = project.facts.need(common.DESIGN_DOCS).split("<", 1)[0].strip("/")
+def readiness(project, view):
     on_status = {work.name for work in works(project)}
     landed = {}
 
@@ -366,6 +364,14 @@ def freed(project, name):
             landed[row_name] = row is not None and row.phase == "report" \
                 and decision_line(row).startswith("FINISHED - ")
         return landed[row_name]
+    return lambda row: row.name not in on_status and not is_landed(row.name) \
+        and all(is_landed(depend) for depend in row.depends)
+
+
+def freed(project, name):
+    view = main_view(project)
+    base = project.facts.need(common.DESIGN_DOCS).split("<", 1)[0].strip("/")
+    ready = readiness(project, view)
     found = {}
     for topic in view.folders(base):
         rel = f"{base}/{topic}/design.md" if base else f"{topic}/design.md"
@@ -374,10 +380,20 @@ def freed(project, name):
         if name not in {row.name for row in rows}:
             continue
         for row in rows:
-            if row.name not in found and row.name not in on_status and not is_landed(row.name) \
-                    and all(is_landed(depend) for depend in row.depends):
+            if row.name not in found and ready(row):
                 found[row.name] = (row, rel)
     return list(found.values())
+
+
+def design_rows(project, work):
+    view = main_view(project)
+    rel = (PurePosixPath(work.trail).parent / "design.md").as_posix()
+    text = view.text(rel)
+    if text is None:
+        return []
+    ready = readiness(project, view)
+    rows = backlog(text, view.where(rel)) or [Row(work.name, work.kind, ())]
+    return [(row, rel) for row in rows if ready(row)]
 
 
 def open_line(row, rel):
@@ -453,6 +469,11 @@ def items_line(name, close, reopen, left):
     return f"{name} items: {'; '.join(parts)}" if parts else None
 
 
+def named_line(project, name):
+    keys = write.status_keys(project.status_text(), name, str(project.root / project.status_rel))
+    return f"{name} still named by STATUS entries {', '.join(keys)}" if keys else None
+
+
 def handle(project, line):
     name = line.fields["name"]
     if line.rule == "blocked":
@@ -467,6 +488,9 @@ def handle(project, line):
     said = items_line(name, close, reopen, left)
     if said is not None:
         common.say(ROLE, said)
+    still = named_line(project, name) if line.rule == "local" else None
+    if still is not None:
+        common.say(ROLE, still)
     rows = freed(project, name)
     for row, rel in rows:
         common.say(ROLE, open_line(row, rel))

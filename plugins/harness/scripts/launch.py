@@ -22,7 +22,7 @@ ENTRIES = ("requirements", "build")
 PLUGIN = Path(__file__).resolve().parents[1]
 TEMPLATE = PLUGIN / "templates" / "contract.md"
 CONTRACT = "contract.md"
-TRAIL = "trail.md"
+TRAIL = common.TRAIL
 FRAGMENT = re.compile(r"<!-- fragment (\S+) (\S+) -->")
 KEY = re.compile(r"\{\{(\w+)\}\}")
 PSTACK = "pstack@"
@@ -167,6 +167,8 @@ def contract_text(project, name, entry, kind, trail, rule, address):
               "tree_rule": start.TREE_RULE}
     if project.vc:
         values["main"] = project.main
+    if "cm_page" in side:
+        values["cm_page"] = side["cm_page"]
     if rule == "forge":
         who = project.facts.need(common.WHO_MERGES)
         choices["merge"] = "call" if who.lower() == LANDING_CALL else "person"

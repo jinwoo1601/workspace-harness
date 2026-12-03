@@ -223,6 +223,14 @@ def sections(context):
     return found
 
 
+def slot_rules(context):
+    path = context.project.facts.path.as_posix()
+    call = common.script_call(context.plugin / "scripts" / "slot.py")
+    return [finding(f"{text} in {path}",
+                    f'run {call} --slot "{key[0]} / {key[1]}" --value <a value the rule takes>')
+            for key, text in common.slot_faults(context.project.facts.values)]
+
+
 def pre_commit(context):
     if context.project.system != "git":
         return []
@@ -244,7 +252,7 @@ def pre_commit(context):
                     f"run {install} in this project")]
 
 
-CHECKS = (kernel_copy, plugins, sections, pre_commit)
+CHECKS = (kernel_copy, plugins, sections, slot_rules, pre_commit)
 
 
 def findings(project, plugin=PLUGIN, home=None):

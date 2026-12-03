@@ -2,6 +2,22 @@
 
 One section per release, newest first, in plain language.
 
+## 2.0.3
+
+2.0.3 fixes faults in how the harness follows and finishes work, finds Git Bash and sets up a project, and gives a locked design on a forge project a way to land.
+
+In a git project, the `state` call and orient now list a work's trail that a failed start left behind with no STATUS line and no queue entry; before, nothing showed it. A landing now refreshes the project's STATUS entry for the main branch with the new head and the work that last landed, and the main session rewrites any other entry that still names the landed work; before, that entry went stale until someone edited it by hand. On Plastic, builds get a reference page of rules for running `cm` without its windows, and the build contract cites it: no `cm diff` on file content, a preview before every `cm merge --merge`, and a `--keepdestination` recipe for taking the main branch in over a conflict. Before, a content conflict could open Plastic's Mergetool and leave a build waiting on a window no one watched. Also on Plastic, sweep no longer keeps a landed tree only because a live session holds its private `.claude/scheduled_tasks.lock`: it stops that session, then removes the tree.
+
+On Windows, the session-start check now finds Git Bash wherever Git for Windows is installed: beside `git` on the PATH, at the install folder Git for Windows records in the registry, and under Program Files, Program Files (x86) and your own programs folder. When it finds none, its warning names each place it looked. Before, it looked in three places only, and warned on a machine where Git sat elsewhere and `git` was not on the PATH.
+
+A git project set up with `Trees: one checkout` could open no work, because its builds need trees of their own. `/harness:new-project` now offers `one checkout` only to a project with no version control, and scaffold and migrate refuse it on git. They also refuse a Build session not written as a model, or a model and an effort, a form that starting a work refuses. A new `slot` call changes one slot of a project already on the harness and makes scaffold's checks on the result, and at session start the doctor names either fault with the `slot` call as its fix. New-project also warns you when the Full check you give cannot pass on the freshly scaffolded tree.
+
+Setting up a project is quieter. When the `harness-base` marketplace was added from a local clone, new-project offers `<clone root>/<Name>` as the new project's folder, and takes another folder only when you name one. The public repository now ships a `.gitignore`, so projects made inside the clone, `.scratch/` and `__pycache__/` stay out of its `git status`. Scaffold and migrate print only the install steps the project's settings leave uncovered, or `install: none` when the plugins load as a session opens in the project.
+
+On a project whose Landing rule is `forge`, a locked design now lands by a pull request, as a build does. Once the pull request is merged, the main session takes the main branch in, clears the design's STATUS line and opens the design's backlog rows that are ready to start, or the design itself as one piece where it has no rows. Before, such a design had no way to land, and the main session never noticed its merge.
+
+The `harness` plugin moves to 0.5.3 and `harness-plastic` to 0.1.2; the other plugins keep their versions. To upgrade, follow [Upgrade the harness](docs/guide/upgrade.md): update the marketplace copy and the `harness` and `harness-plastic` plugins. In each git project, install the pre-commit check again, since its hook records the plugin's version. If the doctor then names a project's Trees or Build session, change it with the `slot` call.
+
 ## 2.0.2
 
 2.0.2 fixes two faults in how the main session keeps a project's memory. When a work lands while the project's STATUS still names one of its items, the main session now clears that mention and closes the item; before, it only reported the line, and the item stayed open. The memory write call now refuses a STATUS key that Git Bash has turned into a Windows path, as it does to `/main` on a Plastic project, and names the key; before, it added a second STATUS line beside the first. The `harness` plugin moves to 0.5.2; the other plugins keep their versions. To upgrade, follow [Upgrade the harness](docs/guide/upgrade.md): update the marketplace copy and the `harness` plugin. In each git project, install the pre-commit check again, since its hook records the plugin's version.

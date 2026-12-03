@@ -53,6 +53,17 @@ def harness_source():
         return UNFOUND_SOURCE
 
 
+def new_project_folder():
+    try:
+        marketplace = project.find_marketplace()
+    except Refusal:
+        return []
+    source = marketplace.source
+    if not isinstance(source, dict) or source.get("source") != "directory":
+        return []
+    return [Item("ok", "new-project folder", f"{marketplace.root.as_posix()}/<Name>")]
+
+
 def items(marketplaces, plugins):
     known = {entry.get("name") for entry in marketplaces}
     pstack_source = project.marketplace_argument(project.PSTACK_SOURCE)
@@ -83,7 +94,7 @@ def items(marketplaces, plugins):
     found.append(Item("ok", "pstack model file", model_file.as_posix()) if model_file.is_file()
                  else Item("missing", "pstack model file", f"no {model_file.as_posix()}",
                            "the skill /pstack:setup-pstack"))
-    return found
+    return found + new_project_folder()
 
 
 def main():

@@ -67,7 +67,9 @@ A project with System none has no version control: apply runs in its folder, and
 
 ## Install the plugins for the project
 
-The `migrate` call prints no install lines. The settings it writes already name the plugins, so run these from the project's folder, adding one `install` line for each domain plugin the project uses:
+Apply ends by naming any install step the merged settings do not cover, each with its case, such as an old declaration of the `harness-base` marketplace with another source. Normally there is none, and it says `install: none`: the settings declare the marketplaces and enable the plugins, which load when a session opens in the project's folder. Claude Code may first ask you to trust the folder. Run a step apply names from the project's folder.
+
+If a session in the project's folder does not load the plugins, run these lines from that folder, adding one `install` line for each domain plugin the project uses:
 
 ```sh
 claude plugin marketplace add "<path to your clone>" --scope project

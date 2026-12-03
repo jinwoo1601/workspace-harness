@@ -62,6 +62,9 @@ DESIGN_DOCS = ("Docs", "Design docs")
 REQUIREMENTS = ("Docs", "Requirements")
 SECTIONS = ("Docs", "Version control", "Verification", "Sessions")
 SYSTEMS = ("git", "plastic", "none")
+NATIVE = "native"
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
+SESSION_FORM = f"not <model> or <model> <effort>, the effort one of {', '.join(EFFORTS)}"
 FINISHED_STATES = ("done", "failed", "stopped")
 
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -74,10 +77,12 @@ PLACEHOLDER = re.compile(r"<[^<>]*>")
 ENTRY_KEY = re.compile(r"- \*\*(?:`([^`]+)`|([^*`]+))\*\*:?")
 CELL_SPLIT = re.compile(r"(?<!\\)\|")
 SEPARATOR_CELL = re.compile(r":?-+:?")
+TRAIL = "trail.md"
 TRAIL_HEADER = ("ts", "phase", "decision", "why", "evidence", "result")
 WORK_FIELDS = ("entry", "kind", "branch", "tree", "trail", "session")
 PLACE_FIELDS = ("branch", "tree")
 LANDED_SUBJECT = "memory: {name} landed {change}"
+LANDED_FORM = re.compile(r"head \S+ · last landed \S+(?: \(\S+\))?(?:; |$)")
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 LOADED_AT = time.time()
 START_SLACK = 2
@@ -219,6 +224,30 @@ def slot_value(raw):
     if len(value) >= 2 and value[0] == value[-1] == "`":
         value = value[1:-1].strip()
     return "" if PLACEHOLDER.fullmatch(value) else value
+
+
+def session_words(value):
+    words = value.split()
+    if 1 <= len(words) <= 2 and (len(words) == 1 or words[1] in EFFORTS):
+        return words
+    return None
+
+
+def native_trees(system, trees):
+    return system != "git" or trees == NATIVE
+
+
+def slot_faults(values):
+    faults = []
+    trees = values.get(TREES)
+    if trees and not native_trees(values.get(SYSTEM), trees):
+        faults.append((TREES, f"slot 'Sessions / Trees' is {trees!r}: a git project's trees are "
+                              f"native, and start and launch refuse any other"))
+    session = values.get(BUILD_SESSION)
+    if session and session_words(session) is None:
+        faults.append((BUILD_SESSION, f"slot 'Sessions / Build session' is {session!r}: "
+                                      f"{SESSION_FORM}"))
+    return faults
 
 
 def read_facts(path):
@@ -398,6 +427,24 @@ def line_key(line):
     if match is None:
         return None
     return match[1] if match[1] is not None else match[2].strip().rstrip(":")
+
+
+def landed_form(head, work, url=None):
+    return f"head {head} · last landed {work}" + (f" ({url})" if url else "")
+
+
+def free_text(line):
+    match = ENTRY_KEY.match(line)
+    if match is None:
+        return line
+    rest = line[match.end():].strip()
+    form = LANDED_FORM.match(rest)
+    return rest[form.end():] if form else rest
+
+
+def without_landed(line):
+    match = ENTRY_KEY.match(line)
+    return line if match is None else f"{line[:match.end()]} {free_text(line)}"
 
 
 def parse_work(line):
@@ -719,10 +766,13 @@ def lander_lock(project, role, purpose):
         yield path
 
 
-def name_lock(project, name, role, purpose):
-    path = (project.common_dir / f"harness-start-{name}.lock" if project.git
+def name_lock_path(project, name):
+    return (project.common_dir / f"harness-start-{name}.lock" if project.git
             else slots_dir() / f"start-{project.root_hash}-{name}.lock")
-    return hold([path], role, f"the lock on the name {name}", purpose)
+
+
+def name_lock(project, name, role, purpose):
+    return hold([name_lock_path(project, name)], role, f"the lock on the name {name}", purpose)
 
 
 def store_lock(path, role, purpose):

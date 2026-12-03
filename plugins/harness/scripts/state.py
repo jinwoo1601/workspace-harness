@@ -112,6 +112,41 @@ def start_queued(project):
             print(last, flush=True)
 
 
+def untracked_trails(project):
+    found = []
+    for slot in (common.REQUIREMENTS, common.DESIGN_DOCS):
+        value = project.facts.values.get(slot, "").replace("\\", "/")
+        base = value.split("<", 1)[0].strip("/")
+        if not value or not (project.root / base).is_dir():
+            continue
+        listed = common.git(project.root, "ls-files", "--others", "--exclude-standard", "-z",
+                            "--", base or ".")
+        prefix = f"{base}/" if base else ""
+        found += [rel for rel in listed.split("\0") if rel.startswith(prefix)
+                  and rel[len(prefix):].count("/") == 1 and rel.endswith(f"/{common.TRAIL}")]
+    return sorted(set(found))
+
+
+def orphan_lines(project, works, queued):
+    # A start writes the trail in the main checkout before its STATUS line or queue entry, under
+    # the work's name lock; a killed start runs no undo and leaves the trail behind.
+    if not project.git:
+        return []
+    owned = {work.name for work in works} | {entry.name for entry in queued}
+    owned_trails = {str(work.trail) for work in works if work.trail} \
+        | {entry.trail for entry in queued}
+    lines = []
+    for rel in untracked_trails(project):
+        name = rel.split("/")[-2]
+        if name in owned or rel in owned_trails \
+                or common.lock_state(common.name_lock_path(project, name)) is not None:
+            continue
+        text = (f"orphan trail {rel} · left by a start: work {name} has no STATUS line and no "
+                f"queue entry")
+        lines.append((f"orphan {rel}", text, text))
+    return lines
+
+
 def read_lines(project):
     source = str(project.root / project.status_rel)
     works = common.current_works(project.status_text(), source)
@@ -134,9 +169,11 @@ def read_lines(project):
             stable, shown = line(tree.path.name, tree.branch, tree.path.as_posix(), project,
                                  entries, None, "trail none")
             lines.append((f"tree {tree.path.as_posix()}", stable, shown))
-    for entry, mark in queue_marks(project, entries):
+    marks = queue_marks(project, entries)
+    for entry, mark in marks:
         text = f"{entry.name} · queued {entry.queued} · {mark} · {common.queue_command(entry)}"
         lines.append((f"queued {entry.name}", text, text))
+    lines += orphan_lines(project, works, [entry for entry, _ in marks])
     locks = common.lock_line(project)
     lines.append(("locks", locks, locks))
     return lines
@@ -171,7 +208,8 @@ def where(project, folder):
 
 def main():
     arguments = argparse.ArgumentParser(prog="state.py", description="One line per piece of "
-                                        "work, then each queued work, then the locks.")
+                                        "work, then each queued work, then each orphan trail, "
+                                        "then the locks.")
     arguments.add_argument("--project", default=".", help="a folder of the project (default: here)")
     arguments.add_argument("--changes", action="store_true",
                            help="print only what changed since the caller's last read")

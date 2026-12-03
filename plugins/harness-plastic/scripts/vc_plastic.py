@@ -445,7 +445,10 @@ def keep_reason(project, tree):
         return "not landed"
     if not tree.path.is_dir():
         return "folder missing"
-    if (tree.path / ".plastic").exists() and pending(project, tree.path):
+    # A private item, such as a live session's .claude/scheduled_tasks.lock, does not keep the tree
+    # from sweep's stop-sessions step; the removal after it still refuses any left (adr-0354).
+    if (tree.path / ".plastic").exists() and any(
+            row.kind != "PR" for row in plastic.clean_read(tree.path).real):
         return "uncommitted changes"
     return None
 
@@ -578,7 +581,8 @@ def contract(project, name, rule):
         raise Refusal(f"Landing rule {rule} with System plastic: harness-plastic lands locally "
                       f"only")
     _, branch = place(project, name, "launch")
-    return {"grant": "plastic", "landing": "plastic", "branch": branch, "land": landing_call()}
+    return {"grant": "plastic", "landing": "plastic", "branch": branch, "land": landing_call(),
+            "cm_page": (PLUGIN / "references" / "cm.md").as_posix()}
 
 
 def memory_trees(root, facts):

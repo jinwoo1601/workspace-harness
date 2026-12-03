@@ -1,0 +1,12 @@
+# Every top-level entry but the release's own is ignored, such as a project new-project makes in this clone.
+/*
+!/.claude-plugin
+!/.gitattributes
+!/.gitignore
+!/CHANGELOG.md
+!/LICENSE
+!/README.md
+!/docs
+!/plugins
+.scratch/
+__pycache__/

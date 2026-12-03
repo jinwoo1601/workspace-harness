@@ -148,6 +148,10 @@ class Plugin:
         return [self.filled(load_json(self.folder / name)) for name in names
                 if (self.folder / name).is_file()]
 
+    def in_place(self):
+        path = self.folder / IN_PLACE_SETTINGS
+        return self.filled(load_json(path)) if path.is_file() else None
+
 
 @dataclasses.dataclass(frozen=True)
 class Marketplace:
@@ -347,6 +351,22 @@ def merge(base, extra):
     return extra
 
 
+def unmerge(base, extra):
+    if isinstance(base, dict) and isinstance(extra, dict):
+        kept = dict(base)
+        for key, value in extra.items():
+            if key in kept:
+                rest = unmerge(kept[key], value)
+                if rest is None or rest == {} and isinstance(value, dict):
+                    del kept[key]
+                else:
+                    kept[key] = rest
+        return kept
+    if isinstance(base, list) and isinstance(extra, list):
+        return [value for value in base if value not in extra]
+    return None if base == extra else base
+
+
 def retire(settings):
     permissions = settings.get("permissions")
     if not isinstance(permissions, dict):
@@ -415,12 +435,31 @@ def marketplace_argument(source):
                   f"source")
 
 
-def install_commands(marketplace, plugins, development):
+def setting(settings, table, name):
+    entries = settings.get(table) if isinstance(settings, dict) else None
+    return entries.get(name) if isinstance(entries, dict) else None
+
+
+def install_commands(settings, marketplace, plugins, development):
     scope = "--scope project"
-    commands = [f"claude plugin marketplace add {marketplace_argument(marketplace.source)} {scope}"]
+    sources = {MARKETPLACE: marketplace.source}
     if development:
-        commands.append(f"claude plugin marketplace add {marketplace_argument(PSTACK_SOURCE)} "
-                        f"{scope}")
+        sources[PSTACK_MARKETPLACE] = PSTACK_SOURCE
+    steps = []
+    for name, source in sources.items():
+        declared = setting(settings, "extraKnownMarketplaces", name)
+        if not isinstance(declared, dict) or declared.get("source") != source:
+            steps.append((f"claude plugin marketplace add {marketplace_argument(source)} {scope}",
+                          f"its settings do not declare the {name} marketplace with this source"))
     ids = [f"harness@{MARKETPLACE}"] + [f"{plugin.name}@{MARKETPLACE}" for plugin in plugins]
     ids += [PSTACK_ID] if development else []
-    return commands + [f"claude plugin install {ident} {scope}" for ident in ids]
+    steps += [(f"claude plugin install {ident} {scope}", f"its settings do not enable {ident}")
+              for ident in ids if setting(settings, "enabledPlugins", ident) is not True]
+    return steps
+
+
+def install_lines(steps, place):
+    if not steps:
+        return [f"install: none; {SETTINGS_REL.as_posix()} declares each marketplace and enables "
+                f"each plugin, so the plugins load when a session opens in {place}"]
+    return [f"install from {place} ({case}): {command}" for command, case in steps]

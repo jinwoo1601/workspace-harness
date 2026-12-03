@@ -224,6 +224,7 @@ def note_text(project, work, tree, landed, check, design, today):
 def record(project, work, tree, landed, check, design=None):
     today = datetime.date.today()
     edits = [write.Edit("remove-entry", (work.name,)),
+             write.Edit("landed", (project.vc.short(landed), work.name, None)),
              write.Edit("note", (), note_text(project, work, tree, landed, check, design, today),
                         "the landing's note entry")]
     try:

@@ -799,6 +799,7 @@ class Plan:
     home: Path
     memory: Memory | None
     attributes: bytes | None
+    installs: tuple
 
     def archive(self, stamp="<time>"):
         return self.home.parent / ARCHIVE.format(self.home.name, stamp)
@@ -896,18 +897,17 @@ def plan_of(root, answers_path, marketplace_path):
                  f"or of an enabled plugin" for slot in answers.slots if slot not in keys]
     stated.update(answers.slots)
     system = stated.get(common.SYSTEM)
-    if system is not None and system.text == "git":
-        given = answers.slots.get(common.TREES)
-        if given is not None and given.text != "native":
-            blockers.append(f"{answers.path}: slot 'Sessions / Trees' is {given.text!r}: a git "
-                            f"project's trees are native, and start and launch refuse any other")
-        elif given is None:
-            stated[common.TREES] = project.Value("native", f"System git, whose trees are native; "
-                                                           f"1.x: {readings[common.TREES].note}")
+    if system is not None and system.text == "git" and common.TREES not in answers.slots:
+        stated[common.TREES] = project.Value(common.NATIVE, f"System git, whose trees are "
+                                                            f"native; 1.x: "
+                                                            f"{readings[common.TREES].note}")
     by_name = {plugin.name: plugin for plugin in plugins}
     with contextlib.suppress(Refusal):
         by_name.setdefault("harness", marketplace.plugin("harness"))
     values, missing = project.resolve(layout, stated, by_name)
+    blockers += [f"{answers.path}: {text}" if key in answers.slots else text
+                 for key, text in common.slot_faults({key: common.slot_value(value.text)
+                                                      for key, value in values.items()})]
     blockers += [f"slot {name!r}: its {project.ROOT_MARK} names no file of one enabled plugin, "
                  f"so it would reach {CLAUDE_MD} as written; give the path whole"
                  for name in project.unrooted(values)]
@@ -934,6 +934,7 @@ def plan_of(root, answers_path, marketplace_path):
                                     trees is not None and trees.text == project.ONE_CHECKOUT)
     settings = project.merge(stripped, extra)
     changes += additions(stripped, settings)
+    installs = project.install_commands(settings, marketplace, plugins, bool(answers.development))
     claude_lines, block = read_claude_md(root, blockers)
     blockers += vc_blockers(root, values)
     memory = plan_memory(root, values, answers.name, blockers, datetime.date.today())
@@ -947,7 +948,7 @@ def plan_of(root, answers_path, marketplace_path):
     return Plan(root, answers.path, packs, added, removals, folders, keeps, edits, creates,
                 settings, tuple(changes), claude_lines, block, layout, values, tuple(asks),
                 answers.development, state, tuple(blockers), archive_home(root, values), memory,
-                attributes)
+                attributes, tuple(installs))
 
 
 def write_archive(plan):
@@ -1002,6 +1003,8 @@ def apply(plan):
         raise Refusal(f"stopped part way: {error}; undo: unpack {archive} over {root}") from None
     for rel in plan.creates:
         common.say(ROLE, f"created {rel}: absent before; the undo deletes it")
+    for line in project.install_lines(plan.installs, "the project's folder"):
+        common.say(ROLE, line)
     then = f", then delete {', '.join(plan.creates)}" if plan.creates else ""
     common.say(ROLE, f"applied; undo: unpack {archive} over {root}{then}")
     return 0
