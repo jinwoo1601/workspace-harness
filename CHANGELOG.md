@@ -2,6 +2,10 @@
 
 One section per release, newest first, in plain language.
 
+## 2.0.2
+
+2.0.2 fixes two faults in how the main session keeps a project's memory. When a work lands while the project's STATUS still names one of its items, the main session now clears that mention and closes the item; before, it only reported the line, and the item stayed open. The memory write call now refuses a STATUS key that Git Bash has turned into a Windows path, as it does to `/main` on a Plastic project, and names the key; before, it added a second STATUS line beside the first. The `harness` plugin moves to 0.5.2; the other plugins keep their versions. To upgrade, follow [Upgrade the harness](docs/guide/upgrade.md): update the marketplace copy and the `harness` plugin. In each git project, install the pre-commit check again, since its hook records the plugin's version.
+
 ## 2.0.1
 
 2.0.1 fixes the harness on Windows. There the harness now starts Python as `py`, the launcher that the python.org installer puts on the PATH, in place of `python3`, which a python.org install lacks. Before this, on such a machine the harness's hooks failed to start, so its guards and checks did nothing, and the session-start warning's fix, installing Python from python.org, gave no `python3`. macOS and Linux keep `python3`. The `harness` plugin moves to 0.5.1 and `harness-plastic` to 0.1.1; the other plugins keep their versions. To upgrade, follow [Upgrade the harness](docs/guide/upgrade.md): update the marketplace copy and the plugins. On Windows, run the `kernel` call in each project, which adds the `py` allow rules beside the `python3` ones. In each git project, install the pre-commit check again.

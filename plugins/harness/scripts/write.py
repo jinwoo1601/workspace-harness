@@ -197,6 +197,9 @@ def check_note(text, source):
 def check_key(key):
     if not key.strip() or any(mark in key for mark in ("`", "\n", "*")):
         raise Refusal(f"key {key!r}: not a STATUS key")
+    if ":" in key or "\\" in key:
+        raise Refusal(f"key {key!r}: a filesystem path, not a STATUS key; from Git Bash, a key "
+                      f"that starts with / is rewritten unless MSYS_NO_PATHCONV=1 is set")
 
 
 def entry_edit(draft, edit):
@@ -211,6 +214,7 @@ def entry_edit(draft, edit):
 
 def remove_entry_edit(draft, edit):
     key, = edit.values
+    check_key(key)
     rel, status = draft.status()
     draft.put(rel, common.change_current(status, key, None, draft.today, draft.shown(rel)))
 
@@ -310,8 +314,9 @@ def plan(project, edits, day, today):
     for slug in draft.closed if status is not None else ():
         key = status_naming(status, slug, draft.shown(project.status_rel))
         if key is not None:
-            raise Refusal(f"--close-item {slug}: the STATUS entry {key} still names it; rewrite "
-                          f"or remove that entry in the same call")
+            raise Refusal(f"--close-item {slug}: the STATUS entry with key `{key}` still names "
+                          f"it; rewrite that entry by its key (--entry, --remove-entry) in the "
+                          f"same call")
     return draft
 
 
