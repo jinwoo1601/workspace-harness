@@ -86,7 +86,7 @@ def observe(project, work, entries, branches, now):
     entry = next((entry for entry in entries if entry.get("sessionId") == work.session), None)
     return Seen(work, place, project.facts.need(common.LANDING_RULE),
                 work.branch in branches.landed, rows[reports[-1]] if reports else None,
-                any(row.phase == "ruling" for row in after), rows[-1] if rows else None, entry,
+                answered(after), rows[-1] if rows else None, entry,
                 now - max(times, default=0))
 
 
@@ -413,10 +413,14 @@ def scan(project, trees, skip, whole):
     return refused
 
 
+def answered(rows):
+    return any(row.phase == "ruling" or launch.launch_row(row) for row in rows)
+
+
 def parked(rows):
     reports = [index for index, row in enumerate(rows) if row.phase == "report"]
     return bool(reports) and report.decision_line(rows[reports[-1]]).startswith("BLOCKED - ") \
-        and not any(row.phase == "ruling" for row in rows[reports[-1] + 1:])
+        and not answered(rows[reports[-1] + 1:])
 
 
 def queued(project):

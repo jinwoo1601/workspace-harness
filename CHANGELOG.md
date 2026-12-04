@@ -2,6 +2,12 @@
 
 One section per release, newest first, in plain language.
 
+## 2.0.4
+
+2.0.4 fixes how small work that went back for requirements starts again. A build that finds its small work is not small stops and reports `BLOCKED`, and the work goes back for requirements. Before, once those requirements were locked, the `launch --entry requirements` call refused because the work's first build contract already existed, and the `revive` call would only restart the build under that old contract, whose goal was the item rather than the locked requirements. Now, when the work's trail shows a requirements lock newer than its last launch and its `requirements.md` is locked, the `launch` call replaces the earlier build contract with one whose goal is the locked requirements, records in the trail that the old one was superseded and why, and starts a fresh build session. Without such a lock it refuses as before, and its refusal now says what would let it through. The main session's watch also takes that new launch as the answer to the earlier `BLOCKED`, so it resumes the fresh build instead of waiting on a ruling.
+
+The `harness` plugin moves to 0.5.4; the other plugins keep their versions. To upgrade, follow [Upgrade the harness](docs/guide/upgrade.md): update the marketplace copy and the `harness` plugin. In each git project, install the pre-commit check again, since its hook records the plugin's version.
+
 ## 2.0.3
 
 2.0.3 fixes faults in how the harness follows and finishes work, finds Git Bash and sets up a project, and gives a locked design on a forge project a way to land.

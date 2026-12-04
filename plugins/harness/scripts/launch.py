@@ -28,6 +28,7 @@ KEY = re.compile(r"\{\{(\w+)\}\}")
 PSTACK = "pstack@"
 POTETO = PurePosixPath("skills/poteto-mode/SKILL.md")
 LANDING_CALL = "the landing call"
+LAUNCHED = "launched the build session "
 
 BUILDERS = {"development": "pstack", "not": "bare Claude Code"}
 
@@ -203,6 +204,7 @@ class Site:
     place: Path
     tree: Path | None
     cut: bool
+    relock: tuple[common.TrailRow, common.TrailRow] | None = None
 
 
 def requirements_site(project, args, trail):
@@ -243,27 +245,51 @@ def undoer(project, site, trail):
     if site.cut:
         return lambda: project.vc.drop(project, site.tree, site.work.branch)
     text = common.read_text(site.place / trail)
+    old = common.read_text(contract) if contract.is_file() else None
     if project.vc:
         head = project.vc.tree_head(project, site.tree)
-        files = {contract_rel(trail): None, trail: text}
+        files = {contract_rel(trail): old, trail: text}
         return lambda: project.vc.rewind(project, site.tree, head, files)
 
     def back():
         common.write_text(site.place / trail, text)
-        contract.unlink(missing_ok=True)
+        if old is None:
+            contract.unlink(missing_ok=True)
+        else:
+            common.write_text(contract, old)
     return back
+
+
+def launch_row(row):
+    return row.phase == "build" and row.decision.startswith(LAUNCHED)
+
+
+def relock(trail_path, rows):
+    if not land.locked(trail_path.parent / "requirements.md"):
+        return None
+    launches = [row for row in rows if launch_row(row)]
+    if not launches:
+        return None
+    lock = next((row for row in reversed(rows) if row.phase == "G1" and row.line > launches[-1].line
+                 and "requirements" in f"{row.decision} {row.why} {row.evidence}".lower()), None)
+    return None if lock is None else (launches[-1], lock)
 
 
 def checked_site(project, args, trail):
     site = SITES[args.entry](project, args, trail)
     path = site.source / trail
-    if land.grant(path, common.trail_rows(path), building=True) is None:
+    rows = common.trail_rows(path)
+    if land.grant(path, rows, building=True) is None:
         raise Refusal(f"no grant on record in {trail}: no G1 row with {folder_of(trail)}/"
                       f"requirements.md locked, no G0 build row")
     existing = site.source / contract_rel(trail)
     if existing.exists():
-        raise Refusal(f"{existing.as_posix()} exists: {args.name} was launched; revive restarts a "
-                      f"build")
+        found = relock(path, rows) if args.entry == "requirements" else None
+        if found is None:
+            raise Refusal(f"{existing.as_posix()} exists: {args.name} was launched; revive restarts "
+                          f"a build; a requirements launch replaces the contract only after a G1 "
+                          f"row locking {folder_of(trail)}/requirements.md newer than its launch row")
+        site = dataclasses.replace(site, relock=found)
     files = settings_files(project)
     if args.kind == "development" and not pstack_enabled(files):
         raise Refusal(f"pstack is not enabled for the project (no enabledPlugins {PSTACK}"
@@ -303,8 +329,17 @@ def launch_opened(project, args, trail, rule, options, cap, edits):
                     common.say(ROLE, moved)
             contract = contract_rel(trail)
             common.write_text(site.place / contract, text)
+            if site.relock:
+                launched, lock = site.relock
+                common.append_row(site.place / trail, "build",
+                                  f"superseded the build contract {contract} of the launch row of "
+                                  f"{launched.ts}; the new contract's goal is the locked "
+                                  f"{folder_of(trail)}/requirements.md",
+                                  f"the G1 row of {lock.ts} locks {folder_of(trail)}/"
+                                  f"requirements.md after that launch",
+                                  f"{trail}:{launched.line}, {trail}:{lock.line}", "superseded")
             common.append_row(site.place / trail, "build",
-                              f"launched the build session {args.name} ({BUILDERS[args.kind]}) "
+                              f"{LAUNCHED}{args.name} ({BUILDERS[args.kind]}) "
                               f"under {contract}", "the grant is on record", str(contract),
                               "launched")
             if project.vc:
