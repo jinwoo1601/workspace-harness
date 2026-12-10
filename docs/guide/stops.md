@@ -8,7 +8,7 @@ A build that cannot go on writes up why at the path its contract names and sends
 
 ## A dead or stalled session
 
-The tick's `revive` call resumes or replaces a dead or idle build session without you. It tells you once about one working for 4 hours with nothing new, and about any work session waiting on a prompt, as [The main session](main-session.md#the-tick) describes. It can resume a build because a build keeps its state on disk, in its commits and its trail.
+The tick's `revive` call resumes or replaces a dead build session without you. It never resumes a live one: it tells you once about one idle for 60 minutes with nothing new, unless its trail ends at a `BLOCKED` or at your ruling on one, and about one working for 4 hours with nothing new, and about any work session waiting on a prompt, as [The main session](main-session.md#the-tick) describes. It can resume a build because a build keeps its state on disk, in its commits and its trail.
 
 A resumed session keeps the options it was launched with, so a build session launched without Remote Control (any launched by a harness that did not pass `--remote-control`) stays without it. `revive.py --fresh --name <work>` replaces that build's session with a fresh one, picked up from its contract and trail, that has it.
 

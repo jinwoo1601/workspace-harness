@@ -1,6 +1,6 @@
 ---
 name: close-tree
-description: "Watch a project's builds from its main checkout: a recurring tick, kept only while a build needs it, that revives a dead or stalled build, and the handling of a build's BUILDING, FINISHED or BLOCKED line. Use at the start of a main session, on 'watch the builds', on a message holding a BUILDING, FINISHED, BLOCKED or queued line, or when the tick fires."
+description: "Watch a project's builds from its main checkout: a recurring tick, kept only while a build needs it, that revives a dead build and names a stalled one, and the handling of a build's BUILDING, FINISHED or BLOCKED line. Use at the start of a main session, on 'watch the builds', on a message holding a BUILDING, FINISHED, BLOCKED or queued line, or when the tick fires."
 allowed-tools: Read(${CLAUDE_PLUGIN_ROOT}/**), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/revive.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/revive.py":*), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/report.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/report.py":*), Bash(py "${CLAUDE_PLUGIN_ROOT}/scripts/write.py":*), Bash(python3 "${CLAUDE_PLUGIN_ROOT}/scripts/write.py":*)
 ---
 

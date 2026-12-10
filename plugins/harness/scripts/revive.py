@@ -25,6 +25,7 @@ WORKING_QUIET = 4 * 60 * 60
 SAID = "revive-said"
 NEEDED = "the watch is needed"
 UNNEEDED = "nothing needs the watch"
+COPY = re.compile(r"(?:started a copy as|claude logs) ([0-9a-f]{8})")
 TS = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:Z|\+00:00)")
 
 
@@ -140,12 +141,20 @@ def resume_failure(work, place):
         result = common.run_claude(["--bg", "--resume", work.session, launch.resume_prompt(work)],
                                    cwd=place)
     except Refusal as refusal:
-        return str(refusal)
+        return str(refusal), None
     if result is None:
-        return "claude not found"
+        return "claude not found", None
     if result.returncode:
-        return f"exit {result.returncode}: {common.last_line(result.stderr, result.stdout)}"
-    return None
+        return f"exit {result.returncode}: {common.last_line(result.stderr, result.stdout)}", None
+    # claude --bg --resume of a session still live starts a copy under an id of its own.
+    started = COPY.search(f"{result.stdout or ''}\n{result.stderr or ''}")
+    copy = started[1] if started and not work.session.startswith(started[1]) else None
+    return None, copy
+
+
+def adopt(project, work, session):
+    common.note_session(project, work.name, session, ROLE)
+    start.record(project, dataclasses.replace(work, session=session), session, ROLE)
 
 
 def replace_session(project, seen, cause):
@@ -161,8 +170,7 @@ def replace_session(project, seen, cause):
     try:
         session = start.launch(project, work.name, prompt, seen.place if project.vc else None,
                                start.session_options(project))
-        common.note_session(project, work.name, session, ROLE)
-        start.record(project, dataclasses.replace(work, session=session), session, ROLE)
+        adopt(project, work, session)
     except Refusal as refusal:
         raise Refusal(f"{cause}; a fresh session failed: {refusal}") from None
     return session
@@ -174,9 +182,26 @@ def first_turn_note(project, seen, session):
     return start.turn_note(session, verdict)
 
 
+def adopt_copy(project, seen, why, copy):
+    work = seen.work
+    session = start.full_id(copy)
+    if session is None:
+        stopped = common.stop_session(copy, project.root)
+        raise Refusal(f"resume of {work.session} started session {copy}, which claude agents "
+                      f"does not list; it {'is stopped' if stopped else 'could not be stopped'}")
+    adopt(project, work, session)
+    kept = record_row(project, seen, f"resume of {work.session} started session {session}", why,
+                      "claude --bg --resume", "resumed")
+    common.say(ROLE, f"{work.name} resume of {work.session} started session {session}, which "
+                     f"STATUS now names ({why}){kept}")
+
+
 def resume(project, seen, why):
     work = seen.work
-    reason = resume_failure(work, seen.place)
+    reason, copy = resume_failure(work, seen.place)
+    if reason is None and copy is not None:
+        adopt_copy(project, seen, why, copy)
+        return
     if reason is None:
         kept = record_row(project, seen, f"resumed session {work.session}", why,
                           "claude agents --json", "resumed")
@@ -280,6 +305,19 @@ def waiting_notice(work):
             f"{work.name} waits on a prompt in session {work.session}")
 
 
+def idle_notice(seen):
+    work = seen.work
+    return (f"idle {work.session}", f"{work.name} idle, nothing new for {state.age(seen.quiet)} "
+                                    f"in session {work.session}, which is live, so it is not "
+                                    f"resumed: message it to carry on")
+
+
+def held(seen):
+    # The trail ends at the BLOCKED or at the human's word on it, so the build waits on the human.
+    return seen.report is not None and seen.last.phase in ("report", "ruling") \
+        and report.decision_line(seen.report).startswith("BLOCKED - ")
+
+
 def working_notice(seen):
     work = seen.work
     return (f"working {work.session}", f"{work.name} working, nothing new for "
@@ -326,9 +364,9 @@ CLASSES = (Class("landed", lambda seen: seen.landed, settle),
                  resume_because(lambda seen: "session gone"), True),
            Class("finished", lambda seen: not has_pid(seen.entry),
                  resume_because(lambda seen: "session finished"), True),
-           Class("idle-quiet", lambda seen: idle(seen.entry) and seen.quiet >= IDLE_QUIET,
-                 resume_because(lambda seen: f"idle {int(seen.quiet // 60)}m with nothing new"),
-                 True),
+           Class("held", lambda seen: idle(seen.entry) and held(seen), leave),
+           Class("idle-quiet", lambda seen: idle(seen.entry) and seen.quiet >= IDLE_QUIET, leave,
+                 notice=idle_notice),
            Class("working-quiet", lambda seen: seen.quiet >= WORKING_QUIET, leave,
                  notice=working_notice),
            Class("healthy", lambda seen: True, leave))

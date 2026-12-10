@@ -2,6 +2,12 @@
 
 One section per release, newest first, in plain language.
 
+## 2.0.5
+
+2.0.5 fixes how the main session's watch treats a build that is live but idle. Before, the watch's `revive` call resumed such a build, whether it was held after a ruling on its `BLOCKED`, waiting on the human, or simply quiet. Resuming a live session started a second session in the same tree, both reported that they were building, and STATUS kept naming the old one. Now the watch never resumes a live session. A build held at its `BLOCKED`, or at a ruling on it, is left alone. A build that is simply quiet gets one line to the main session, which says the build is idle and live, and the main session messages that session to carry on. A ruled `BLOCKED` whose session has ended is still resumed, as before. Where a resume does start a copy of a session, STATUS and the trail now name the copy.
+
+The `harness` plugin moves to 0.5.5; the other plugins keep their versions. To upgrade, follow [Upgrade the harness](docs/guide/upgrade.md): update the marketplace copy and the `harness` plugin. In each git project, install the pre-commit check again, since its hook records the plugin's version.
+
 ## 2.0.4
 
 2.0.4 fixes how small work that went back for requirements starts again. A build that finds its small work is not small stops and reports `BLOCKED`, and the work goes back for requirements. Before, once those requirements were locked, the `launch --entry requirements` call refused because the work's first build contract already existed, and the `revive` call would only restart the build under that old contract, whose goal was the item rather than the locked requirements. Now, when the work's trail shows a requirements lock newer than its last launch and its `requirements.md` is locked, the `launch` call replaces the earlier build contract with one whose goal is the locked requirements, records in the trail that the old one was superseded and why, and starts a fresh build session. Without such a lock it refuses as before, and its refusal now says what would let it through. The main session's watch also takes that new launch as the answer to the earlier `BLOCKED`, so it resumes the fresh build instead of waiting on a ruling.
