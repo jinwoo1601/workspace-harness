@@ -19,4 +19,4 @@ A build takes the main branch in by a merge in its own workspace, before the lan
 4. Verify each conflicted file by two diffs of temp files: the merged file against the main branch's side shows only the tree's hunks, and the merged file against the tree's side shows only the main branch's hunks.
 5. Check in, then run the fast check or tests aimed at the change.
 
-The landing call holds to the same rule in the main checkout: it previews the merge there and, on any `FILE_CONFLICT`, refuses the landing naming the conflicted paths before any `cm merge --merge` runs. That conflict is the later lander's, resolved in its own tree as above.
+The landing call holds to the same rule in the main checkout: it previews the merge there and, on any `FILE_CONFLICT`, refuses the landing naming the conflicted paths before any `cm merge --merge` runs. That conflict is the later lander's, resolved in its own tree as above. A `DIS_OP_WARN` line is no conflict: Plastic warns that it discards an operation whose result the destination already holds, such as a file both sides end byte-identical, and the landing call names the line and lands.

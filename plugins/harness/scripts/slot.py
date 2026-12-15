@@ -45,22 +45,13 @@ def replaced(data, key, value):
     raise Refusal(f"no line {project.key_text(key)} in {CLAUDE_MD}")
 
 
-def domain_names(settings):
-    enabled = settings.get("enabledPlugins")
-    if not isinstance(enabled, dict):
-        return []
-    return [key.rpartition("@")[0] for key, on in enabled.items()
-            if on and key.endswith(f"@{project.MARKETPLACE}")
-            and key != f"harness@{project.MARKETPLACE}"]
-
-
 def settings_after(root, old, new, marketplace_path):
     was, now = old == project.ONE_CHECKOUT, new == project.ONE_CHECKOUT
     path = root / project.SETTINGS_REL
     if was == now or not path.is_file():
         return None
     settings = project.load_json(path)
-    names = domain_names(settings)
+    names = project.enabled_domains(settings)
     if not names:
         return None
     marketplace = project.find_marketplace(marketplace_path)

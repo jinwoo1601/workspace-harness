@@ -41,18 +41,28 @@ def skill_prompt(skill, name, trail):
             f"it, reading ${{CLAUDE_PLUGIN_ROOT}} there as {root}")
 
 
-def first_prompt(entry, name, trail, tree):
+def first_prompt(entry, name, trail, tree, rule=None, ending=None):
     prompt = {"design": skill_prompt("system-design-doc", name, trail),
               "requirements": skill_prompt("requirements", name, trail),
               "explore": f"Explore {name}; trail {trail}"}[entry]
-    return f"{prompt}; {TREE_RULE}" if tree else prompt
+    parts = [prompt] + ([TREE_RULE] if tree else []) + ([rule] if rule else [])
+    return "; ".join(parts + ([ending] if ending else []))
 
 
-def session_options(project):
+def explore_ending(project, name, trail):
+    # launch imports this module, so it is imported here.
+    import launch
+    main = main_session(project, status_works(project))
+    return launch.explore_ending(project, name, trail, main["name"] if main else None)
+
+
+def session_options(project, model=None):
     value = project.facts.need(common.BUILD_SESSION)
-    words = common.session_words(value)
-    if words is None:
+    if common.session_words(value) is None:
         raise Refusal(f"Build session {value}: {common.SESSION_FORM}, in {project.facts.path}")
+    words = common.session_words(value if model is None else model)
+    if words is None:
+        raise Refusal(f"--model {model}: {common.SESSION_FORM}")
     options = ["--permission-mode", "auto", "--model", words[0]]
     return options + (["--effort", words[1]] if len(words) == 2 else [])
 
@@ -110,20 +120,35 @@ def g0_row(project, args, edits):
     return f"entry {args.entry}, kind {args.kind}{items}", evidence or "the human's words"
 
 
+def design_lock(project, value):
+    path = project.root / trail_rel(project, value)
+    if not path.is_file():
+        raise Refusal(f"no design trail at {path.as_posix()}")
+    text = common.read_text(path)
+    lock = next((row for row in reversed(common.trail_rows(path, text)) if row.phase == "G1"),
+                None)
+    if lock is None:
+        raise Refusal(f"{path.as_posix()}: no G1 row, so no locked design to open a piece under")
+    return text.split("\n")[lock.line - 1].strip()
+
+
 def open_g0(project, args, trail):
     edits = item_edits(args)
     if edits:
         today = datetime.date.today()
         write.plan(project, list(edits), today, today)
+    lock = design_lock(project, args.design) if args.design else None
     path = project.root / trail
     before = common.read_text(path) if path.is_file() else None
-    if not args.said:
+    if not args.said and lock is None:
         return Opening(path, before, False, edits)
     decision, evidence = g0_row(project, args, edits)
     opening = Opening(path, before, True, edits)
     try:
         if before is None:
             common.write_text(path, TRAIL_TOP)
+        if lock is not None and lock not in map(str.strip, common.read_text(path).split("\n")):
+            common.append_line(path, lock)
         for words in args.said:
             common.append_row(path, "G0", decision, words, evidence, "open")
     except BaseException:
@@ -150,9 +175,19 @@ def kept_open(project, opening, name, role):
         raise
 
 
+def model_argument(found):
+    found.add_argument("--model", metavar="'MODEL [EFFORT]'", help="the work's session model, in "
+                       "the Build session slot's form: <model> or <model> <effort>; kept on the "
+                       "work's STATUS line for revive and launch (default: the work's, else the "
+                       "slot)")
+
+
 def g0_arguments(found):
     found.add_argument("--said", action="append", default=[], help="the human's words that name "
                        "or confirm the work, verbatim: one G0 row each, in a trail made if missing")
+    found.add_argument("--design", metavar="TRAIL", help="the trail of the locked design the work "
+                       "is a piece of, relative to the project root: its last G1 row is copied "
+                       "into the work's trail, made if missing, before this call's G0 rows")
     found.add_argument("--item", action="append", default=[], metavar="SLUG",
                        help="an open item the work takes")
     found.add_argument("--item-new", action="append", default=[], metavar="FILE",
@@ -367,7 +402,7 @@ def turn_note(session, verdict):
 
 
 def queue_call(args, trail):
-    return {"entry": args.entry, "kind": args.kind, "trail": str(trail)}
+    return {"entry": args.entry, "kind": args.kind, "trail": str(trail), "model": args.model}
 
 
 def status_works(project):
@@ -440,7 +475,7 @@ def start_in_tree(project, args, trail, prompt, tree, branch, options, edits):
             common.say(ROLE, moved)
         session = launch(project, args.name, prompt, tree, options)
         work = common.Work(args.name, args.entry, args.kind, branch, tree.as_posix(), str(trail),
-                           session)
+                           session, args.model)
         record(project, work, session, edits=edits)
     except BaseException:
         project.vc.drop(project, tree, branch)
@@ -452,7 +487,8 @@ def start_in_tree(project, args, trail, prompt, tree, branch, options, edits):
 
 def start_in_place(project, args, trail, prompt, options, edits):
     session = launch(project, args.name, prompt, None, options)
-    work = common.Work(args.name, args.entry, args.kind, None, None, str(trail), session)
+    work = common.Work(args.name, args.entry, args.kind, None, None, str(trail), session,
+                       args.model)
     record(project, work, session, edits=edits)
     return session, None
 
@@ -466,6 +502,7 @@ def parser():
     found.add_argument("--kind", required=True, choices=KINDS)
     found.add_argument("--trail", required=True, help="the trail, relative to the project root")
     found.add_argument("--project", default=".", help="a folder of the project (default: here)")
+    model_argument(found)
     g0_arguments(found)
     return found
 
@@ -479,9 +516,12 @@ def main():
     with common.held_on_refusal(args.project, args.name, ROLE):
         project = common.open_project(args.project, SLOTS, GIT_SLOTS)
         tree, branch = project.vc.place(project, args.name, ROLE) if project.vc else (None, None)
-        options = session_options(project)
+        options = session_options(project, args.model)
         trail = trail_rel(project, args.trail)
-        prompt = first_prompt(args.entry, args.name, trail, tree)
+        prompt = first_prompt(args.entry, args.name, trail, tree,
+                              project.vc.SESSION_RULE if project.vc else None,
+                              explore_ending(project, args.name, trail)
+                              if args.entry == "explore" else None)
         wait = first_turn_wait()
         cap = common.build_cap()
     with common.name_lock(project, args.name, ROLE, f"start {args.name}"), \

@@ -1132,10 +1132,10 @@ def commit_migration(target, tree, branch):
 
 def checked_only(tree, branch, check):
     if check != "none":
-        with common.heavy_slot(ROLE, f"migrate land {branch} full check") as env:
+        with common.check_slot(check, ROLE, f"migrate land {branch} full check") as (command, env):
             common.say(ROLE, f"full check on {common.git(tree, 'rev-parse', '--short', 'HEAD')}: "
                              f"{check}")
-            code = subprocess.run(check, shell=True, cwd=tree, env=env).returncode
+            code = subprocess.run(command, shell=True, cwd=tree, env=env).returncode
         if code:
             raise Refusal(f"full check red (exit {code})")
 

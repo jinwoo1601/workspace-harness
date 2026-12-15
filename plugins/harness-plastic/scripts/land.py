@@ -19,7 +19,7 @@ PARTS = (
     ("common", "read_facts", "the project's facts"),
     ("common", "landing_lock", "the landing lock"),
     ("common", "lander_lock", "the lander lock"),
-    ("common", "heavy_slot", "the heavy-run cap"),
+    ("common", "check_slot", "the heavy-run cap"),
     ("common", "trail_rows", "the grant read"),
     ("land", "find_work", "the grant read"),
     ("land", "grant", "the grant read"),
@@ -130,13 +130,20 @@ def clean_after_check(tree):
     undo_phantoms(read)
 
 
-def main_moved(main_branch, tree):
+def main_moved(main, main_branch, repository, tree, memory):
+    head = plastic.branch_head(main_branch, repository, main)
     taken = plastic.preview(plastic.branch_spec(main_branch), tree)
     if taken.nothing:
-        return
-    named = f" (it conflicts in {taken.conflict_names()}: the later lander resolves it in its own tree)"
-    raise Refusal("main moved since the proven tree: take it in and prove the tree again"
-                  + (named if taken.conflicts else ""))
+        return head, head, set()
+    if taken.conflicts:
+        why = (f"it conflicts in {taken.conflict_names()}: the later lander resolves it in its "
+               "own tree")
+    else:
+        base, paths, why = memory_moves(main, main_branch, repository, head, memory,
+                                        lambda number: plastic.preview(f"cs:{number}", tree).nothing)
+        if paths is not None:
+            return base, head, paths
+    raise Refusal(f"main moved since the proven tree: take it in and prove the tree again ({why})")
 
 
 def unchecked_only(covering, main, before, after):
@@ -155,21 +162,21 @@ def folder_above(path, present):
     return any(other.startswith(prefix) for other in present)
 
 
-def full_check(heavy_slot, branch, check, tree, design):
+def full_check(check_slot, branch, check, tree, design):
     if design:
         say(f"every path landed is under {design}; no full check")
         return
     if check.lower() == "none":
         say("full check none: no check run")
         return
-    with heavy_slot(ROLE, f"land {branch} full check") as env:
+    with check_slot(check, ROLE, f"land {branch} full check") as (command, env):
         say(f"full check in {tree}: {check}")
-        code = subprocess.run(check, shell=True, cwd=str(tree), env=env).returncode
+        code = subprocess.run(command, shell=True, cwd=str(tree), env=env).returncode
     if code:
         raise Refusal(f"full check red (exit {code})")
 
 
-def memory_moves(main, main_branch, repository, before, after, memory):
+def memory_moves(main, main_branch, repository, head, memory, held):
     name = plastic.branch_name(main_branch)
     rows = plastic.cm(["find", "changeset", f"where branch='{name[1:]}'",
                        "--format={changesetid} {parent} {branch}", "--nototal", "on",
@@ -181,18 +188,21 @@ def memory_moves(main, main_branch, repository, before, after, memory):
             raise Refusal(f"cm find changeset: unrecognised line: {line}")
         if plastic.branch_key(match[3]) == plastic.branch_key(main_branch):
             parents[match[1]] = match[2]
-    taken, number = set(), after
-    while number != before:
+    taken, number = set(), head
+    while True:
         parent = parents.get(number)
-        if parent is None:
-            return None, f"cs:{before} is not behind cs:{number} on the main branch"
-        paths = plastic.changed_paths(main, parent, number)
-        outside = sorted(path for path in paths if not under(path, memory))
+        if parent is None or parent == "-1":
+            return None, None, f"no changeset below cs:{number} on the main branch is in the tree"
+        rows = merge_rows(main, parent, number)
+        paths = {path for _, path in rows}
+        outside = sorted(path for status, path in rows
+                         if status not in COUNTED_ROWS or not under(path, memory))
         if not paths or outside:
-            return None, f"cs:{number} changes {', '.join(outside) or 'nothing'}"
+            return None, None, f"cs:{number} changes {', '.join(outside) or 'nothing'}"
         taken |= paths
         number = parent
-    return taken, None
+        if held(number):
+            return number, taken, None
 
 
 def under(path, memory):
@@ -200,10 +210,10 @@ def under(path, memory):
     return not path or path.startswith(memory) or memory.startswith(path + "/")
 
 
-def taken_in(main, main_branch, repository, tree, heads, memory):
+def main_checkout_moved(main, main_branch, repository, tree, heads):
     again = plastic.status(main)
     if again.changeset == heads[1]:
-        return None
+        return False
     changed = blocking(main, again.rows, main, heads)
     if changed:
         raise Refusal("the main checkout changed during the full check, nothing merged: "
@@ -212,15 +222,9 @@ def taken_in(main, main_branch, repository, tree, heads, memory):
         raise Refusal("the tree or the main checkout moved during the full check")
     head = plastic.branch_head(main_branch, repository, main)
     if head != again.changeset:
-        paths, why = None, f"its head cs:{head} is past the main checkout's cs:{again.changeset}"
-    else:
-        paths, why = memory_moves(main, main_branch, repository, heads[1], again.changeset, memory)
-    if paths is None:
-        raise Refusal(f"main moved during the check, not by changesets under {memory} alone "
-                      f"({why}): take it in and prove the tree again")
-    say(f"took in {plastic.branch_name(main_branch)}'s memory changesets "
-        f"cs:{heads[1]}..cs:{again.changeset} with no re-check")
-    return paths
+        raise Refusal(f"main moved during the check (its head cs:{head} is past the main "
+                      f"checkout's cs:{again.changeset}): take it in and prove the tree again")
+    return True
 
 
 def offer(spec, main, main_branch):
@@ -274,7 +278,7 @@ def own_side(opened):
             os.environ[SIDE_ENV] = held
 
 
-def before_check(tree, record, main_branch, covering):
+def before_check(tree, record, main_branch, memory, covering):
     main, branch = Path(record.main), record.branch
     plastic.on_main(main, main_branch)
     here = plastic.where(tree)
@@ -285,27 +289,43 @@ def before_check(tree, record, main_branch, covering):
     if head != heads[0]:
         raise Refusal(f"{branch}'s head on the server is cs:{head}, not the tree's "
                       f"cs:{heads[0]}: bring the tree to its branch's head and prove it again")
-    main_moved(main_branch, tree)
+    base, main_head, _ = main_moved(main, main_branch, record.repository, tree, memory)
+    if main_head != heads[1]:
+        raise Refusal(f"the main checkout {main} is at cs:{heads[1]}, not "
+                      f"{plastic.branch_name(main_branch)}'s head cs:{main_head}: bring it to the "
+                      "head and land again")
     offered = offer(f"cs:{heads[0]}", main, main_branch)
-    design = None
-    if covering is not None:
-        main_head = plastic.branch_head(main_branch, record.repository, main)
-        design = unchecked_only(covering, main, main_head, heads[0])
+    for line in offered.warnings:
+        say(f"not a conflict, Plastic discards an operation that changes nothing: {line}")
+    design = None if covering is None else unchecked_only(covering, main, base, heads[0])
+    if base != main_head and not design:
+        raise Refusal(f"main moved since the proven tree, by memory changesets cs:{base}.."
+                      f"cs:{main_head}: a landing that runs the full check takes them in and "
+                      "proves the tree again")
     return heads, offered, design
 
 
 def after_check(tree, record, main_branch, memory, heads, offered):
     main, branch = Path(record.main), record.branch
-    allowed = taken_in(main, main_branch, record.repository, tree, heads, memory)
-    if allowed is None:
-        main_moved(main_branch, tree)
-        unmoved(tree, main, heads, offered)
-    else:
+    moved = main_checkout_moved(main, main_branch, record.repository, tree, heads)
+    base, head, allowed = main_moved(main, main_branch, record.repository, tree, memory)
+    if moved:
         offered = offer(offered.spec, main, main_branch)
+    else:
+        unmoved(tree, main, heads, offered)
+    if allowed:
+        say(f"took in {plastic.branch_name(main_branch)}'s memory changesets "
+            f"cs:{base}..cs:{head} with no re-check")
     landed = merge_in(offered.spec, branch, main)
-    differs = [line for line in plastic.cm(["diff", f"cs:{landed}", f"cs:{heads[0]}",
-                                            "--format={status} {path}{newline}"], cwd=main)
-               if plastic.diff_path(line) not in (allowed or ())]
+    listed = [line for line in plastic.cm(["diff", f"cs:{landed}", f"cs:{heads[0]}",
+                                           "--format={status} {path}{newline}"], cwd=main)
+              if plastic.diff_path(line) not in allowed]
+    differs = []
+    for line in listed:
+        if plastic.same_bytes(plastic.diff_path(line), (landed, heads[0]), main):
+            say(f"not a difference, the same bytes at cs:{landed} and cs:{heads[0]}: {line}")
+        else:
+            differs.append(line)
     if differs:
         return landed, (f"FAILED PROOF: cs:{landed} on {plastic.branch_name(main_branch)} is "
                         f"checked in but differs from the proven tree cs:{heads[0]}: "
@@ -313,9 +333,9 @@ def after_check(tree, record, main_branch, memory, heads, offered):
     return landed, None
 
 
-def land_tree(heavy_slot, tree, record, main_branch, check, memory, covering):
-    heads, offered, design = before_check(tree, record, main_branch, covering)
-    full_check(heavy_slot, record.branch, check, tree, design)
+def land_tree(check_slot, tree, record, main_branch, check, memory, covering):
+    heads, offered, design = before_check(tree, record, main_branch, memory, covering)
+    full_check(check_slot, record.branch, check, tree, design)
     clean_after_check(tree)
     landed, failed = after_check(tree, record, main_branch, memory, heads, offered)
     return landed, design, failed
@@ -341,10 +361,10 @@ def land(kernel, tree, record, facts):
                 raise Refusal(f"no grant on record in {work.trail}")
             kernel.land.check_held(trail, work, rows)
             rules = kernel.land.unchecked_paths(project)
-            heads, offered, design = before_check(tree, record, main_branch,
+            heads, offered, design = before_check(tree, record, main_branch, memory,
                                                   functools.partial(kernel.land.covering, rules)
                                                   if rules else None)
-        full_check(kernel.common.heavy_slot, branch, check, tree, design)
+        full_check(kernel.common.check_slot, branch, check, tree, design)
         clean_after_check(tree)
         with main_lock():
             landed, failed = after_check(tree, record, main_branch, memory, heads, offered)

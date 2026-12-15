@@ -19,10 +19,10 @@ When a page and its source disagree, the source is right. Where a page cites the
 7. [Landing](landing.md): the landing call and the local, forge and none rules.
 8. [The main session](main-session.md): `/harness:main`, a build's lines, the tick and the project's memory.
 9. [Reach a work's session](sessions.md): where to type a lock word, answer a prompt or rule on a `BLOCKED` build.
-10. [Parallel work](parallel.md): trees, one writer per tree, the landing locks and the heavy-run cap.
+10. [Parallel work](parallel.md): trees, one writer per tree, the landing locks, the heavy-run cap and Unity project slots.
 11. [Hooks and the doctor](hooks.md): what each hook guards and what the doctor reports.
 12. [Work that is not code](non-development.md): made things, proofs and the look-list.
-13. [The domain plugins](domain-plugins.md): Plastic SCM.
+13. [The domain plugins](domain-plugins.md): Plastic SCM, and Unity's project slot from the base repository.
 14. [What only you do](human-acts.md): the acts that wait for your word.
 15. [When things stop](stops.md): a blocked build, a stalled session, a refused landing, a broken pstack.
 16. [Changing the harness](changing.md): the foundation doc and how the kernel changes.

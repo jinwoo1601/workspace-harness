@@ -15,6 +15,10 @@ from common import Refusal
 
 CHANGE = r"cs:\d+"
 PLUGIN = Path(__file__).resolve().parents[1]
+CM_PAGE = (PLUGIN / "references" / "cm.md").as_posix()
+SESSION_RULE = (f"before the first `cm diff` or `cm merge`, read harness-plastic's page {CM_PAGE}: "
+                f"`cm diff` on file content, and a content conflict in `cm merge --merge`, open "
+                f"a GUI tool that hangs the session")
 ADDED_ITEM = re.compile(r"Item (.+) was correctly added")
 CHANGESET_ROW = re.compile(r"(\d+) (-?\d+) (\S+) (.+)")
 CHANGE_ID = re.compile(r"cs:(\d+)")
@@ -320,7 +324,7 @@ def land_tree(project, tree, branch, check):
                       f"lands only where this plugin cut it")
     if plastic.branch_key(record.branch) != plastic.branch_key(branch):
         raise Refusal(f"the tree {tree} is recorded on {record.branch}, not {branch}")
-    landed, _, failed = landing_module().land_tree(common.heavy_slot, Path(record.path), record,
+    landed, _, failed = landing_module().land_tree(common.check_slot, Path(record.path), record,
                                                    project.main, check,
                                                    project.memory_rel.as_posix() + "/", None)
     if failed:
@@ -454,12 +458,12 @@ def keep_reason(project, tree):
 
 
 @kernel_refusal
-def remove_tree(project, tree):
+def remove_tree(project, tree, retired=False):
     record = plastic.record_at(tree.path)
     if record is None:
         return "no tree record"
     try:
-        hooks.remove(record, project.main)
+        hooks.remove(record, project.main, retired)
     except (plastic.Refusal, OSError) as refusal:
         return f"remove failed: {refusal}"
     return None
@@ -582,7 +586,7 @@ def contract(project, name, rule):
                       f"only")
     _, branch = place(project, name, "launch")
     return {"grant": "plastic", "landing": "plastic", "branch": branch, "land": landing_call(),
-            "cm_page": (PLUGIN / "references" / "cm.md").as_posix()}
+            "cm_page": CM_PAGE}
 
 
 def memory_trees(root, facts):

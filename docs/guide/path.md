@@ -8,11 +8,19 @@ G0 -> [explore] -> [design -> G1] -> [requirements -> G1] -> build -> land
 
 ## G0: name the work
 
-You tell the main session what you want. `/harness:g0-open` suggests a stage to start at and whether the work is code, and you settle both. Its step 1 says how it chooses. It hands the work to the `start` call with your words and the items the work takes, in one call. `start` writes the trail's `G0` rows with your words verbatim and its own UTC time, and files and takes the items in the same memory commit as the work's STATUS line. Where your words already say where the work enters and its kind, g0-open takes them without asking. On git, that call gives the work its own tree and branch. It always starts the work's background session, in auto permission mode with the model and effort from the project's `Build session` line, and adds its STATUS line, and a project with no version control runs the work in place (see [Parallel work](parallel.md)). Small work that enters at build goes on from `start` to the `launch` call, so its build starts at once.
+You tell the main session what you want. `/harness:g0-open` suggests a stage to start at and whether the work is code, and you settle both. Its step 1 says how it chooses. It hands the work to the `start` call with your words and the items the work takes, in one call. `start` writes the trail's `G0` rows with your words verbatim and its own UTC time, and files and takes the items in the same memory commit as the work's STATUS line. Where your words already say where the work enters and its kind, g0-open takes them without asking. On git, that call gives the work its own tree and branch. It always starts the work's background session, in auto permission mode with the model and effort from the project's `Build session` line, or the ones you name for that work, and adds its STATUS line, and a project with no version control runs the work in place (see [Parallel work](parallel.md)). Small work that enters at build goes on from `start` to the `launch` call, so its build starts at once.
 
 ## Explore
 
 When you cannot yet say what you want, start at explore and try things with Claude Code in the work's tree, round after round. Kernel rule 3 sets what holds there and the three ways it ends.
+
+The explore's first prompt, from `start`, tells it how it ends. It ends with one line, in the same forms a build's contract gives, and that line is also its trail's last row, with phase `report`:
+
+- **You accept it as it stands.** Your words go in its trail as a `G2` row. It writes a landing note, lands as a build does under the project's landing rule, and sends the `FINISHED` line that rule gives, such as `FINISHED - <work>; landed <commit>; note <folder>/landing.md` under the local rule.
+- **You drop it.** It writes a note saying why, commits it with its trail on its own branch, and sends `FINISHED - <work>; dropped; note <folder>/landing.md`. Nothing lands. The `report` call removes its STATUS line, returns the items it took to open, stops its session and removes its tree. The branch stays, with the trail and the note.
+- **A dead end.** It writes up why and sends `BLOCKED - <work>; <reason>; write-up <folder>/blocked.md`, which the main session relays to you.
+
+Where a main session was live when the explore started, the prompt names it, and the line goes to it by cross-session messaging. Otherwise the trail's report row is the report, and the main session's tick reads it: a dropped or blocked explore's row in its tree, a landed one's on the main branch. An explore sends no `BUILDING` line, and the tick never resumes or replaces an explore session, nor stops one whose work has neither landed nor left a report row. Where an explore lands by the local landing rule and its line never comes, the tick still finds its tree from the landing call's dated-note entry, and closes it (see [The main session](main-session.md#the-tick)).
 
 ## Design and its lock
 

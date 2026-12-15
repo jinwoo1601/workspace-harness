@@ -44,6 +44,10 @@ def checked(side, where):
     if not isinstance(getattr(side, "CHANGE", None), str):
         raise Refusal(f"missing operation: CHANGE in {where}; the harness plugin and the side it "
                       f"loads are out of step")
+    rule = getattr(side, "SESSION_RULE", False)
+    if rule is not None and not isinstance(rule, str):
+        raise Refusal(f"missing operation: SESSION_RULE in {where}; the harness plugin and the "
+                      f"side it loads are out of step")
     return side
 
 

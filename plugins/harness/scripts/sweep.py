@@ -64,12 +64,21 @@ def attempt(step, *args):
         return str(refusal)
 
 
+def removals(project, trees, entries, quiet=False, retired=False):
+    for tree in trees:
+        stop_sessions(tree, entries, quiet)
+    wait = float(os.environ.get("HARNESS_RELEASE_WAIT") or RELEASE_WAIT)
+    deadline = time.monotonic() + wait
+    return [attempt(project.vc.remove_tree, project, tree, retired)
+            if not tree.path.exists() or released_by(tree.path, deadline)
+            else f"still in use after a {wait:g} s wait for its release" for tree in trees]
+
+
 def sweep(project, quiet=False):
     if not project.vc:
         if not quiet:
             common.say(ROLE, "removed 0, kept 0")
         return
-    wait = float(os.environ.get("HARNESS_RELEASE_WAIT") or RELEASE_WAIT)
     source = str(project.root / project.status_rel)
     open_branches = {value for work in common.current_works(project.status_text(), source)
                      for value in (work.name, work.branch) if value}
@@ -77,14 +86,9 @@ def sweep(project, quiet=False):
     outcomes = [[tree, attempt(keep_reason, project, tree, open_branches, entries)]
                 for tree in project.vc.trees(project)]
     landed = [outcome for outcome in outcomes if outcome[1] is None]
-    for tree, _ in landed:
-        stop_sessions(tree, entries, quiet)
-    deadline = time.monotonic() + wait
-    for outcome in landed:
-        tree = outcome[0]
-        outcome[1] = attempt(project.vc.remove_tree, project, tree) \
-            if released_by(tree.path, deadline) \
-            else f"still in use after a {wait:g} s wait for its release"
+    reasons = removals(project, [tree for tree, _ in landed], entries, quiet)
+    for outcome, reason in zip(landed, reasons):
+        outcome[1] = reason
     # Quiet, as a landing's follow-on: only a landed tree that could not be removed is news.
     shown = [outcome for outcome in landed if outcome[1] is not None] if quiet else outcomes
     for tree, reason in shown:
@@ -93,6 +97,34 @@ def sweep(project, quiet=False):
     if not quiet:
         kept = sum(reason is not None for _, reason in outcomes)
         common.say(ROLE, f"removed {len(outcomes) - kept}, kept {kept}")
+
+
+def retire(project, name):
+    source = str(project.root / project.status_rel)
+    works = common.current_works(project.status_text(), source)
+    open_names = {value for work in works for value in (work.name, work.branch) if value}
+    if name in open_names:
+        raise Refusal(f"{name} is open in STATUS: land it, or close its entry by write first")
+    found = [tree for tree in project.vc.trees(project) if tree.path.name == name] \
+        if project.vc else []
+    if not found:
+        raise Refusal(f"no tree named {name}")
+    if len(found) > 1:
+        raise Refusal(f"{len(found)} trees are named {name}: "
+                      f"{', '.join(tree.path.as_posix() for tree in found)}")
+    tree = found[0]
+    if tree.branch is None:
+        raise Refusal(f"{tree.path.as_posix()} is on no branch: its commits would be lost")
+    if tree.branch in open_names:
+        raise Refusal(f"{tree.branch}, the branch of {name}, is open in STATUS")
+    entries = common.agents()
+    if entries is None:
+        raise Refusal("the session list is unavailable")
+    shown = tree.path.as_posix()
+    reason, = removals(project, [tree], entries, retired=True)
+    if reason is not None:
+        raise Refusal(f"kept {shown}: {reason}")
+    common.say(ROLE, f"retired {name}: removed {shown}")
 
 
 def quietly(project):
@@ -107,8 +139,16 @@ def main():
                                         "landed, clean trees, and each one's branch once it is "
                                         "merged into the main branch.")
     arguments.add_argument("--project", default=".", help="a folder of the project (default: here)")
+    arguments.add_argument("--retire", metavar="NAME",
+                           help="on the human's word, remove the tree NAME whose work has no "
+                                "STATUS line, landed or not, and stop its sessions; a branch "
+                                "holding what the main branch lacks is kept")
     args = arguments.parse_args()
-    sweep(common.open_project(args.project, SLOTS, GIT_SLOTS))
+    project = common.open_project(args.project, SLOTS, GIT_SLOTS)
+    if args.retire:
+        retire(project, args.retire)
+        return
+    sweep(project)
 
 
 if __name__ == "__main__":

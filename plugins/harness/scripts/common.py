@@ -32,6 +32,7 @@ else:
 
 HEAVY_SLOTS = 2
 HEAVY_HELD = "HARNESS_HEAVY_HELD"
+SELF_CAPPED = "self-capped:"
 BUILD_CAP = "HARNESS_BUILD_CAP"
 POLL_SECONDS = 0.5
 AGENTS_TIMEOUT = 8
@@ -81,6 +82,7 @@ TRAIL = "trail.md"
 TRAIL_HEADER = ("ts", "phase", "decision", "why", "evidence", "result")
 WORK_FIELDS = ("entry", "kind", "branch", "tree", "trail", "session")
 PLACE_FIELDS = ("branch", "tree")
+MODEL_FIELD = "model"
 LANDED_SUBJECT = "memory: {name} landed {change}"
 LANDED_FORM = re.compile(r"head \S+ · last landed \S+(?: \(\S+\))?(?:; |$)")
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
@@ -410,13 +412,15 @@ class Work:
     tree: str | None = None
     trail: str | None = None
     session: str | None = None
+    model: str | None = None
 
     @property
     def started(self):
         return self.entry is not None
 
     def text(self):
-        return " · ".join(f"{field} {getattr(self, field) or 'none'}" for field in WORK_FIELDS)
+        text = " · ".join(f"{field} {getattr(self, field) or 'none'}" for field in WORK_FIELDS)
+        return f"{text} · {MODEL_FIELD} {self.model}" if self.model else text
 
     def line(self):
         return f"- **`{self.name}`**: {self.text()}"
@@ -455,12 +459,19 @@ def parse_work(line):
     rest = line[match.end():].strip()
     if not rest.startswith("entry "):
         return Work(name)
-    pairs = [segment.partition(" ") for segment in rest.split(" · ")[:len(WORK_FIELDS)]]
+    segments = rest.split(" · ")
+    pairs = [segment.partition(" ") for segment in segments[:len(WORK_FIELDS)]]
     if [pair[0] for pair in pairs] != list(WORK_FIELDS) or not all(pair[2] for pair in pairs):
         raise ValueError("a started-work line holds entry, kind, branch, tree, trail and "
                          "session, in that order")
     values = {field: None if field in PLACE_FIELDS and value == "none" else value
               for field, _, value in pairs}
+    extra = segments[len(WORK_FIELDS):len(WORK_FIELDS) + 1]
+    field, _, model = extra[0].partition(" ") if extra else ("", "", "")
+    if field == MODEL_FIELD:
+        if session_words(model) is None:
+            raise ValueError(f"the model segment is {model!r}: {SESSION_FORM}")
+        values[MODEL_FIELD] = model
     return Work(name, **values)
 
 
@@ -589,6 +600,11 @@ def cell(value):
 
 
 def append_row(path, phase, decision, why, evidence, result, before=None):
+    cells = (now_ts(), phase, decision, why, evidence, result)
+    append_line(path, "| " + " | ".join(map(cell, cells)) + " |", before)
+
+
+def append_line(path, row, before=None):
     lines = read_text(path).split("\n")
     header = next((index for index, line in enumerate(lines) if line.lstrip().startswith("|")
                    and [part.lower() for part in table_cells(line)]
@@ -601,8 +617,7 @@ def append_row(path, phase, decision, why, evidence, result, before=None):
     if before is not None and end - 1 > header + 1 \
             and table_cells(lines[end - 1])[1:2] == [before]:
         end -= 1
-    cells = (now_ts(), phase, decision, why, evidence, result)
-    lines.insert(end, "| " + " | ".join(map(cell, cells)) + " |")
+    lines.insert(end, row)
     write_text(path, "\n".join(lines))
 
 
@@ -687,23 +702,99 @@ def stamp_now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+@dataclasses.dataclass(frozen=True)
+class Wait:
+    pid: int
+    label: str
+    state: str
+    cwd: str
+    since: str
+
+
+def waits_dir():
+    return slots_dir() / "waits"
+
+
 @contextlib.contextmanager
-def hold(paths, role, label, purpose, turn=lambda: True):
+def wait_record(label):
+    path = waits_dir() / f"{os.getpid()}.json"
+    since = None
+
+    def note(state):
+        nonlocal since
+        since = since or stamp_now()
+        with contextlib.suppress(OSError):
+            write_json(path, dataclasses.asdict(Wait(os.getpid(), label, state, os.getcwd(),
+                                                     since)))
+    try:
+        yield note
+    finally:
+        if since is not None:
+            with contextlib.suppress(OSError):
+                path.unlink()
+
+
+def live_waits():
+    found = []
+    for path in sorted(waits_dir().glob("*.json")):
+        raw = read_json(path, {})
+        fields = {field.name: raw.get(field.name) for field in dataclasses.fields(Wait)}
+        if isinstance(fields["pid"], int) and all(isinstance(value, str) for name, value
+                                                  in fields.items() if name != "pid") \
+                and not process_gone(fields["pid"]):
+            found.append(Wait(**fields))
+    return found
+
+
+def first_free(paths, blocked):
+    # A lock taken while something outside it still holds what it guards is let go at once.
+    for path in paths:
+        fd = try_take(path)
+        if fd is None:
+            continue
+        try:
+            reason = blocked()
+        except BaseException:
+            release(fd)
+            raise
+        if reason is None:
+            return (path, fd), None
+        release(fd)
+        return None, reason
+    return None, None
+
+
+def held_by(paths):
+    # A free lock another waiter probes for a moment still carries a finished run's sidecar.
+    holders = [holder_of(path) for path in paths
+               for pid in [read_json(sidecar(path), {}).get("pid")]
+               if not (isinstance(pid, int) and process_gone(pid))]
+    return f"held by {', '.join(holders)}" if holders else None
+
+
+def behind(paths, blocked):
+    reason = held_by([path for path in paths if lock_state(path) is not None]) or blocked()
+    return f"behind an earlier waiter, {reason}" if reason else "behind an earlier waiter"
+
+
+@contextlib.contextmanager
+def hold(paths, role, label, purpose, turn=lambda: True, blocked=lambda: None):
     waited = None
-    while True:
-        ours = turn()
-        taken = next(((path, fd) for path in paths for fd in [try_take(path)] if fd is not None),
-                     None) if ours else None
-        if taken is not None:
-            break
-        state = (f"held by {', '.join(holder_of(path) for path in paths)}" if ours
-                 else "behind an earlier waiter")
-        if state != waited:
-            say(role, f"waiting for {label}, {state}")
-            waited = state
-        time.sleep(POLL_SECONDS)
+    with wait_record(label) as note:
+        while True:
+            ours = turn()
+            taken, reason = first_free(paths, blocked) if ours else (None, None)
+            if taken is not None:
+                break
+            state = reason or ((held_by(paths) or "held by an unknown holder") if ours
+                               else behind(paths, blocked))
+            if state != waited:
+                say(role, f"waiting for {label}, {state}")
+                note(state)
+                waited = state
+            time.sleep(POLL_SECONDS)
     path, fd = taken
-    info = {"pid": os.getpid(), "purpose": purpose, "cwd": os.getcwd(),
+    info = {"pid": os.getpid(), "label": label, "purpose": purpose, "cwd": os.getcwd(),
             "command": subprocess.list2cmdline(sys.argv), "started": stamp_now()}
     try:
         sidecar(path).write_bytes(json.dumps(info).encode("utf-8"))
@@ -798,6 +889,17 @@ def heavy_slot(role, purpose):
         yield dict(os.environ, **{HEAVY_HELD: str(path)})
 
 
+@contextlib.contextmanager
+def check_slot(check, role, purpose):
+    # A self-capped check takes a heavy slot for each heavy step itself, so a step that waits on
+    # another lock leaves the machine's heavy slots to others meanwhile.
+    if check.startswith(SELF_CAPPED):
+        yield check[len(SELF_CAPPED):].strip(), dict(os.environ)
+        return
+    with heavy_slot(role, purpose) as env:
+        yield check, env
+
+
 def read_json(path, empty):
     try:
         found = json.loads(Path(path).read_bytes().decode("utf-8"))
@@ -852,6 +954,7 @@ class Waiting:
     queued: str
     held: str | None = None
     caller: str | None = None
+    model: str | None = None
 
     @property
     def key(self):
@@ -904,7 +1007,8 @@ def waiting(raw):
         return None
     fields = {field.name: raw.get(field.name) for field in dataclasses.fields(Waiting)}
     optional = {name: value if isinstance(value, str) else None
-                for name, value in ((name, fields.pop(name)) for name in ("held", "caller"))}
+                for name, value in ((name, fields.pop(name))
+                                    for name in ("held", "caller", MODEL_FIELD))}
     if not all(isinstance(value, str) for value in fields.values()):
         return None
     return Waiting(**fields, **optional)
@@ -1067,8 +1171,9 @@ def register_main(project, session, role):
 
 
 def queue_command(entry):
+    fields = ("name", "entry", "kind", "trail") + ((MODEL_FIELD,) if entry.model else ())
     return " ".join([entry.role] + [f"--{field} {shlex.quote(getattr(entry, field))}"
-                                    for field in ("name", "entry", "kind", "trail")])
+                                    for field in fields])
 
 
 def lock_line(project):

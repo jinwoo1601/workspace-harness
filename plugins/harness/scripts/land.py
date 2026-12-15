@@ -3,6 +3,7 @@ import contextlib
 import datetime
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -17,8 +18,10 @@ GIT_SLOTS = (common.MAIN, common.LANDING_RULE, common.FULL_CHECK, common.MEMORY)
 RULES = ("local", "forge", "none")
 ENTRY_WORD = re.compile(r"\b(explore|design|requirements|build)\b")
 LOCKED_DOCS = ("requirements.md", "design.md")
-NOT_HELD = ("no", "-", "")
+NOT_HELD = re.compile(r"(no|-)(?![\w-])")
 VERDICT_PHASES = ("verdict", "G2")
+NOTE_HEADING = "# {day} - land - {name} landed"
+NOTE_TRAIL = "- Trail: `{trail}`."
 FAILED = re.compile(r"\b(fail(s|ed|ing|ures?)?|reject(s|ed|ions?)?|(did|does)\s+not\s+pass"
                     r"|not\s+(accepted|passed|verified|proven))\b", re.IGNORECASE)
 
@@ -64,7 +67,8 @@ def check_held(trail_path, work, rows):
     column = "#" if "#" in header else header[0]
     verdicts = [row for row in rows if row.phase in VERDICT_PHASES]
     for _, criterion in criteria:
-        if criterion["Held"].strip(" \t`.").lower() in NOT_HELD:
+        cell = criterion["Held"].strip(" \t`.").lower()
+        if not cell or NOT_HELD.match(cell):
             continue
         name = re.compile(rf"(?<![\w-]){re.escape(criterion[column])}(?![\w-])")
         last = next((row for row in reversed(verdicts) if name.search(row.decision)), None)
@@ -166,9 +170,9 @@ def land_tree(project, tree, branch, check, main_lock=contextlib.nullcontext):
         if design:
             common.say(ROLE, f"every path landed is under {design}; no full check")
         elif check != "none":
-            with common.heavy_slot(ROLE, f"land {branch} full check") as env:
+            with common.check_slot(check, ROLE, f"land {branch} full check") as (command, env):
                 common.say(ROLE, f"full check on {merged[:7]}: {check}")
-                code = subprocess.run(check, shell=True, cwd=tree, env=env).returncode
+                code = subprocess.run(command, shell=True, cwd=tree, env=env).returncode
             if code:
                 raise Refusal(f"full check red (exit {code})")
         with main_lock():
@@ -202,11 +206,15 @@ def land_tree(project, tree, branch, check, main_lock=contextlib.nullcontext):
     return merged, design
 
 
+def landing_note(work):
+    return PurePosixPath(work.trail).parent / "landing.md"
+
+
 def note_text(project, work, tree, landed, check, design, today):
     trail = PurePosixPath(work.trail)
-    landing = trail.parent / "landing.md"
+    landing = landing_note(work)
     summary = [f"- Landed `{landed}` on `{project.main}` from `{work.branch}`.",
-               f"- Trail: `{trail}`."]
+               NOTE_TRAIL.format(trail=trail)]
     if (tree / landing).is_file():
         summary.append(f"- Landing note: `{landing}`.")
     if design:
@@ -215,13 +223,14 @@ def note_text(project, work, tree, landed, check, design, today):
         summary.append("- Full check: none; landed with no check run.")
     else:
         summary.append(f"- Full check: {check}, green.")
-    sections = [f"# {today.isoformat()} - land - {work.name} landed", "## Summary",
+    sections = [NOTE_HEADING.format(day=today.isoformat(), name=work.name), "## Summary",
                 "\n".join(summary), "## Changes", "None.", "## Decisions", "None.",
                 "## Open issues", "None."]
     return "\n\n".join(sections) + "\n"
 
 
 def record(project, work, tree, landed, check, design=None):
+    import report  # report imports launch, which imports land
     today = datetime.date.today()
     edits = [write.Edit("remove-entry", (work.name,)),
              write.Edit("landed", (project.vc.short(landed), work.name, None)),
@@ -230,6 +239,7 @@ def record(project, work, tree, landed, check, design=None):
     try:
         write.apply(project, edits, common.LANDED_SUBJECT.format(
             name=work.name, change=project.vc.short(landed)), today)
+        report.forget(project, work.name, landing_note(work).as_posix(), ROLE)
     except Refusal as refusal:
         raise Landed(f"landed {project.vc.short(landed)} on {project.main}, but its memory was "
                      f"not written: {refusal}") from None
@@ -248,8 +258,9 @@ def main():
     if not project.vc:
         raise Refusal("System none: no landing")
     if not project.git:
-        raise Refusal(f"System {project.system}: this call lands git only; land with "
-                      f"{project.vc.landing_call()}")
+        call = project.vc.landing_call()
+        common.say(ROLE, f"System {project.system}: handing the landing to {call}")
+        return subprocess.run([sys.executable, shlex.split(call)[-1]], cwd=str(here)).returncode
     rule = project.facts.need(common.LANDING_RULE)
     if rule not in RULES:
         raise Refusal(f"landing rule {rule}: not local, forge or none")

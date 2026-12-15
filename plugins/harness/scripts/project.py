@@ -194,6 +194,14 @@ def read_marketplace(root, source):
     return Marketplace(root.resolve(), source, entries)
 
 
+def enabled_domains(settings):
+    enabled = settings.get("enabledPlugins")
+    if not isinstance(enabled, dict):
+        return []
+    return [key.rpartition("@")[0] for key, on in enabled.items()
+            if on and key.endswith(f"@{MARKETPLACE}") and key != f"harness@{MARKETPLACE}"]
+
+
 def find_marketplace(explicit=None):
     known = known_marketplaces().get(MARKETPLACE)
     known_source = known.get("source") if isinstance(known, dict) else None

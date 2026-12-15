@@ -24,6 +24,7 @@ STATUS_HEADER = re.compile(r"STATUS (\d+)(?: |$)")
 CONFLICT_PATH = re.compile(r"FILE_CONFLICT (/.*?)(?: -?\d+)+")
 NOTHING_TO_MERGE = (["STATUS", "ALREADY_CONNECTED"], ["STATUS", "NO_MERGES_DETECTED"])
 MERGE_KINDS = ("STATUS", "FILE_SRC", "APPLY")
+WARNING_KINDS = ("DIS_OP_WARN",)
 RECORD_SUFFIX = ".tree.json"
 RECORD_FIELDS = ("main", "workspace", "path", "branch", "parent", "repository")
 
@@ -220,6 +221,18 @@ def byte_identical(row, changeset, workspace):
             return False
 
 
+def bytes_at(path, changeset, workspace):
+    with tempfile.TemporaryDirectory() as folder:
+        side = Path(folder) / "side"
+        result = run(["cat", f"{path}#cs:{changeset}", f"--file={side}"], cwd=workspace)
+        return None if result.returncode or not side.is_file() else side.read_bytes()
+
+
+def same_bytes(path, changesets, workspace):
+    sides = [bytes_at(Path(workspace, path), changeset, workspace) for changeset in changesets]
+    return None not in sides and len(set(sides)) == 1
+
+
 @dataclasses.dataclass(frozen=True)
 class Clean:
     status: Status
@@ -256,8 +269,13 @@ class Preview:
         return len(self.lines) == 1 and self.lines[0].split(" ")[:2] in NOTHING_TO_MERGE
 
     @property
+    def warnings(self):
+        return tuple(line for line in self.lines if line.split(" ", 1)[0] in WARNING_KINDS)
+
+    @property
     def conflicts(self):
-        return tuple(line for line in self.lines if line.split(" ", 1)[0] not in MERGE_KINDS)
+        return tuple(line for line in self.lines
+                     if line.split(" ", 1)[0] not in MERGE_KINDS + WARNING_KINDS)
 
     def conflict_names(self):
         names = []

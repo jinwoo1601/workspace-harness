@@ -12,6 +12,7 @@ import common
 from common import Refusal
 
 CHANGE = r"[0-9a-f]{7,40}"
+SESSION_RULE = None
 FETCH_SECONDS = 60
 PLUGIN = Path(__file__).resolve().parents[1]
 HEADS = "refs/heads/"
@@ -268,7 +269,20 @@ def delete_folder(path):
     return None
 
 
-def remove_tree(project, tree):
+def retire_reason(tree):
+    if not tree.listed:
+        return ("not a tree git lists: its folder may hold work that only git worktree repair "
+                "restores")
+    pid = agent_pid(tree)
+    if pid is not None and not common.process_gone(pid):
+        return f"the process its agent lock names, {pid}, still runs"
+    return None
+
+
+def remove_tree(project, tree, retired=False):
+    reason = retire_reason(tree) if retired else None
+    if reason is not None:
+        return reason
     reason = remove_folder(project, tree)
     if reason is None and tree.branch == f"worktree-{tree.path.name}" \
             and common.is_ancestor(project.root, f"{HEADS}{tree.branch}", project.main):
@@ -281,6 +295,11 @@ def remove_folder(project, tree):
         return delete_folder(tree.path)
     if tree.lock is not None:
         common.run_git(project.root, "worktree", "unlock", str(tree.path))
+    if not tree.path.exists():
+        common.run_git(project.root, "worktree", "prune")
+        if not any(common.same_path(listed.path, tree.path)
+                   for listed in common.worktrees(project.root)):
+            return None
     removed = common.run_git(project.root, "worktree", "remove", str(tree.path))
     if removed.returncode == 0:
         return None

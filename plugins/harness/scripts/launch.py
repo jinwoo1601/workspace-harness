@@ -132,9 +132,9 @@ def template_parts(text):
     return "\n".join(lines[:marks[0][0]] if marks else lines), fragments
 
 
-def fill(template, choices, values):
-    body, fragments = template_parts(template)
-    text = body
+def fill(template, choices, values, body=None):
+    text, fragments = template_parts(template)
+    text = text if body is None else body
     for _ in range(len(fragments) + 1):
         text = KEY.sub(lambda match: fragments[match[1], choices[match[1]]]
                        if match[1] in choices else match[0], text)
@@ -148,23 +148,19 @@ def plugin_call(role):
     return common.script_call(PLUGIN / "scripts" / f"{role}.py")
 
 
-def contract_text(project, name, entry, kind, trail, rule, address):
+def ending_parts(project, name, trail, rule, address):
     folder = folder_of(trail)
-    hold = project.facts.need(common.HOLD_LIST)
     if project.vc:
         side = project.vc.contract(project, name, rule)
     else:
         side = {"grant": "none", "landing": rule, "branch": f"worktree-{name}",
                 "land": plugin_call("land")}
-    choices = {"builder": kind, "goal": entry, "held": "none" if hold.lower() == "none" else "list",
-               "grant": side["grant"], "landing": side["landing"],
-               "address": "none" if address is None else "session"}
-    values = {"name": name, "doc": f"{folder}/requirements.md",
-              "items": f"{project.memory_rel.as_posix()}/items/", "trail": str(trail),
-              "note": f"{folder}/landing.md", "write_up": f"{folder}/blocked.md",
-              "full_check": project.facts.need(common.FULL_CHECK), "hold_list": hold,
-              "branch": side["branch"], "land": side["land"], "run": plugin_call("run"),
-              "write": plugin_call("write"), "session": address,
+    choices = {"grant": side["grant"], "landing": side["landing"], "finished": "line",
+               "blocked": "line", "last_row": "line",
+               "send": "none" if address is None else "session"}
+    values = {"name": name, "trail": str(trail), "note": f"{folder}/landing.md",
+              "write_up": f"{folder}/blocked.md", "branch": side["branch"], "land": side["land"],
+              "run": plugin_call("run"), "write": plugin_call("write"), "session": address,
               "tree_rule": start.TREE_RULE}
     if project.vc:
         values["main"] = project.main
@@ -174,7 +170,24 @@ def contract_text(project, name, entry, kind, trail, rule, address):
         who = project.facts.need(common.WHO_MERGES)
         choices["merge"] = "call" if who.lower() == LANDING_CALL else "person"
         values["who_merges"] = who
+    return choices, values
+
+
+def contract_text(project, name, entry, kind, trail, rule, address):
+    choices, values = ending_parts(project, name, trail, rule, address)
+    hold = project.facts.need(common.HOLD_LIST)
+    choices.update(builder=kind, goal=entry, held="none" if hold.lower() == "none" else "list",
+                   ending="build", address="none" if address is None else "session")
+    values.update(doc=f"{folder_of(trail)}/requirements.md",
+                  items=f"{project.memory_rel.as_posix()}/items/",
+                  full_check=project.facts.need(common.FULL_CHECK), hold_list=hold)
     return fill(common.read_text(TEMPLATE), choices, values)
+
+
+def explore_ending(project, name, trail, address):
+    choices, values = ending_parts(project, name, trail, landing_rule(project), address)
+    return fill(common.read_text(TEMPLATE), dict(choices, ending="explore"), values,
+                "{{ending}}").rstrip("\n")
 
 
 def settings_files(project):
@@ -298,17 +311,19 @@ def checked_site(project, args, trail):
     return site
 
 
-def launch_in(project, args, trail, rule, options, cap):
+def launch_in(project, args, trail, rule, cap):
     with common.landing_lock(project, ROLE, f"launch {args.name}"):
         opening = start.open_g0(project, args, trail)
     with start.kept_open(project, opening, args.name, ROLE):
-        return launch_opened(project, args, trail, rule, options, cap, opening.edits)
+        return launch_opened(project, args, trail, rule, cap, opening.edits)
 
 
-def launch_opened(project, args, trail, rule, options, cap, edits):
+def launch_opened(project, args, trail, rule, cap, edits):
     with common.landing_lock(project, ROLE, f"launch {args.name}"):
         site = checked_site(project, args, trail)
         works = start.status_works(project)
+    model = args.model or site.work.model
+    options = start.session_options(project, model)
     prompt = first_prompt(project, args.kind, trail)
     main = start.main_session(project, works)
     address = main["name"] if main else None
@@ -319,7 +334,7 @@ def launch_opened(project, args, trail, rule, options, cap, edits):
     if caller is None and queued is not None and queued.caller \
             and queued.caller == site.work.session and live(queued.caller):
         caller = queued.caller
-    call = dict(start.queue_call(args, trail), caller=caller)
+    call = dict(start.queue_call(args, trail), caller=caller, model=model)
     with common.build_place(project, args.name, ROLE, call, cap) as started:
         back = undoer(project, site, trail)
         try:
@@ -346,8 +361,8 @@ def launch_opened(project, args, trail, rule, options, cap, edits):
                 project.vc.commit(project, site.tree, f"{args.name}: build contract and launch",
                                   [contract, trail])
             session = start.launch(project, args.name, prompt, site.tree, options)
-            start.record(project, dataclasses.replace(site.work, session=session), session, ROLE,
-                         edits)
+            start.record(project, dataclasses.replace(site.work, session=session, model=model),
+                         session, ROLE, edits)
         except BaseException:
             back()
             raise
@@ -383,6 +398,7 @@ def parser():
     found.add_argument("--kind", required=True, choices=start.KINDS)
     found.add_argument("--trail", required=True, help="the trail, relative to the project root")
     found.add_argument("--project", default=".", help="a folder of the project (default: here)")
+    start.model_argument(found)
     start.g0_arguments(found)
     return found
 
@@ -391,9 +407,9 @@ def main():
     args = parser().parse_args()
     if args.entry not in ENTRIES:
         raise Refusal(f"entry {args.entry}: launch takes requirements or build")
-    if args.entry == "requirements" and (args.said or args.item or args.item_new):
-        raise Refusal("--said, --item and --item-new open a work; a requirements launch runs on "
-                      "a work start opened")
+    if args.entry == "requirements" and (args.said or args.design or args.item or args.item_new):
+        raise Refusal("--said, --design, --item and --item-new open a work; a requirements launch "
+                      "runs on a work start opened")
     if common.SLUG.fullmatch(args.name) is None:
         raise Refusal(f"name {args.name}: not a slug (lower-case words joined by -)")
     with common.held_on_refusal(args.project, args.name, ROLE):
@@ -401,7 +417,7 @@ def main():
         if project.vc:
             project.vc.place(project, args.name, ROLE)
         rule = landing_rule(project)
-        options = start.session_options(project)
+        start.session_options(project, args.model)
         trail = start.trail_rel(project, args.trail)
         if trail.name != TRAIL:
             raise Refusal(f"trail {trail}: not named {TRAIL}; report and the tick read a build's "
@@ -410,7 +426,7 @@ def main():
         cap = common.build_cap()
     with common.name_lock(project, args.name, ROLE, f"launch {args.name}"), \
             start.queueing(project, ROLE, args) as held:
-        site, session, caller = launch_in(project, args, trail, rule, options, cap)
+        site, session, caller = launch_in(project, args, trail, rule, cap)
     if held["queued"]:
         return 0
     common.say(ROLE, f"session {session}")

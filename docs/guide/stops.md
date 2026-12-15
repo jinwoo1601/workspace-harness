@@ -1,6 +1,6 @@
 # When things stop
 
-Kernel rule 9 lists when a session may stop. A build has two more stops: a criterion on the hold-list, and small work that turns out not to be small. A build session that simply ends is not a stop: the tick revives it. The tick revives build sessions only. A design or requirements session that ends waits for you to pick it up. The harness-refactor design's *Continuity* section says how.
+Kernel rule 9 lists when a session may stop. A build has two more stops: a criterion on the hold-list, and small work that turns out not to be small. A build session that simply ends is not a stop: the tick revives it. The tick revives build sessions only. A design, requirements or explore session that ends waits for you to pick it up. An explore at a dead end sends `BLOCKED` as a build does, and the main session relays it to you the same way. The harness-refactor design's *Continuity* section says how.
 
 ## A blocked build
 

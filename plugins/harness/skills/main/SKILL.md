@@ -20,11 +20,12 @@ The calls are the scripts in `${CLAUDE_PLUGIN_ROOT}/scripts/`, named by role. Lo
 
 ## Routing
 
-- Work the human names goes to `/harness:g0-open`.
+- Work the human names goes to `/harness:g0-open`, with the model the human names for its session, if any.
 - A message holding a line that starts `BUILDING - `, `FINISHED - ` or `BLOCKED - `, each tick, and each `queued` line a call this session ran prints or a message holds, go to `/harness:close-tree`.
 - The tick's `revive` and a `FINISHED`'s `report` start this project's queued works themselves: each work `state` lists as `<name> · queued <time> · <mark> · <role> <arguments>` with a mark that starts `launchable`, a held one included, oldest first, and never another project's work. The build cap's queue is the machine's and the calls own its order. A work whose call queues it again stays silent; any other outcome is a line close-tree relays, and a refusal names what to fix.
 - A lock word for a work that runs in its own session, the one its STATUS line names, is that session's to take. Tell the human to type it there, naming the work. Never relay it and never lock it here. A design or requirements doc with no session of its own locks here by `/harness:g1-lock`.
 - "Where are we" and the like go to `/harness:orient`.
+- A tree `state` lists on its own, with no STATUS line and `landed no`, that sweep keeps as not landed, such as a landing the human accepted by ruling whose branch then took more commits, is retired only on the human's word: run `sweep` as `--retire <name>`, the name `state` shows. It stops the tree's sessions and removes the tree, and on Plastic SCM its workspace and record, and keeps the branch with what the main branch lacks. Landing those later commits is new work, opened by `/harness:g0-open`.
 
 ## What this session never does
 

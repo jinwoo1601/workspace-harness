@@ -11,6 +11,7 @@ import sys
 from pathlib import PurePosixPath
 
 import common
+import launch
 import state
 import sweep
 import vc
@@ -33,6 +34,8 @@ GRAMMAR = {"forge": re.compile(rf"FINISHED - (?P<name>{NAME}); (?P<how>pr (?P<ur
                                rf"note (?P<note>.+)"),
            "none": re.compile(rf"FINISHED - (?P<name>{NAME}); (?P<how>done in place); "
                               rf"note (?P<note>.+)"),
+           "dropped": re.compile(rf"FINISHED - (?P<name>{NAME}); (?P<how>dropped); "
+                                 rf"note (?P<note>.+)"),
            "blocked": re.compile(rf"BLOCKED - (?P<name>{NAME}); (?P<reason>.+); "
                                  rf"write-up (?P<path>.+)")}
 FOLLOW_UPS = "## follow-ups"
@@ -71,10 +74,12 @@ def decision_line(row):
     return row.decision.strip().strip("`").strip()
 
 
+def local_key(name, note):
+    return f"FINISHED - {name}; {LANDED_BY_LAND}; note {note}"
+
+
 def row_form(line):
-    if line.rule != "local":
-        return line.text
-    return f"FINISHED - {line.fields['name']}; {LANDED_BY_LAND}; note {line.fields['note']}"
+    return line.text if line.rule != "local" else local_key(line.fields["name"], line.fields["note"])
 
 
 def handled(project):
@@ -85,19 +90,32 @@ def handled(project):
     return found if isinstance(found, dict) else {}
 
 
+def save(path, found):
+    part = path.with_name(path.name + ".part")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        part.write_bytes(json.dumps(found, indent=1, sort_keys=True).encode("utf-8"))
+        os.replace(part, path)
+    except OSError as error:
+        raise Refusal(f"cannot write {path.as_posix()}: {error.strerror or error}") from None
+
+
 def mark(project, line):
     path = project.state_store(STORE)
     with common.store_lock(path, ROLE, f"report {line.fields['name']} handled"):
         found = handled(project)
         found[row_form(line)] = datetime.datetime.now(datetime.timezone.utc).strftime(
             "%Y-%m-%dT%H:%M:%SZ")
-        part = path.with_name(path.name + ".part")
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            part.write_bytes(json.dumps(found, indent=1, sort_keys=True).encode("utf-8"))
-            os.replace(part, path)
-        except OSError as error:
-            raise Refusal(f"cannot write {path.as_posix()}: {error.strerror or error}") from None
+        save(path, found)
+
+
+def forget(project, name, note, role):
+    # The key holds no commit, so a new landing of the name with the same note makes it stale.
+    path = project.state_store(STORE)
+    with common.store_lock(path, role, f"{role} {name} clears its note's handled line"):
+        found = handled(project)
+        if found.pop(local_key(name, note), None) is not None:
+            save(path, found)
 
 
 def trail_of(base, folder):
@@ -267,14 +285,34 @@ def forge_facts(project, line, trail):
     return facts, view
 
 
-FACTS = {"local": local_facts, "forge": forge_facts, "none": none_facts}
+def dropped_facts(project, line, trail):
+    name, note = line.fields["name"], line.fields["note"]
+    found = {}
+
+    def listed():
+        found["work"] = next((work for work in works(project) if work.name == name), None)
+        return found["work"] is not None and found["work"].entry == "explore" \
+            and launch.place_of(project, found["work"]) is not None
+
+    def view():
+        return FolderView(launch.place_of(project, found["work"]))
+
+    facts = ((f"{name} has a STATUS line with entry explore", listed),
+             (f"the trail {trail} in {name}'s place ends in the report row '{line.text}'",
+              lambda: ends_in(view(), trail, line.text)),
+             (f"the note {note} is in {name}'s place", lambda: view().text(note) is not None))
+    return facts, view
+
+
+FACTS = {"local": local_facts, "forge": forge_facts, "none": none_facts, "dropped": dropped_facts}
 
 
 def confirm(project, line):
-    rule = project.facts.need(common.LANDING_RULE)
     trail = f"{PurePosixPath(line.fields['note']).parent}/{TRAIL}"
     facts, view = FACTS[line.rule](project, line, trail)
-    facts = ((f"the landing rule is {line.rule}", lambda: rule == line.rule),) + facts
+    if line.rule != "dropped":
+        rule = project.facts.need(common.LANDING_RULE)
+        facts = ((f"the landing rule is {line.rule}", lambda: rule == line.rule),) + facts
     return next((claim for claim, holds in facts if not holds()), None), view
 
 
@@ -462,16 +500,55 @@ def file_follow_ups(project, line, view):
     return filed, close, reopen, left
 
 
-def items_line(name, close, reopen, left):
+def items_said(close, reopen, left):
     parts = [f"{label} {', '.join(slugs)}" for label, slugs in
              (("closed", close), ("reopened as not delivered", reopen),
               ("left taken as STATUS names them", left)) if slugs]
-    return f"{name} items: {'; '.join(parts)}" if parts else None
+    return "; ".join(parts) or None
 
 
 def named_line(project, name):
     keys = write.status_keys(project.status_text(), name, str(project.root / project.status_rel))
     return f"{name} still named by STATUS entries {', '.join(keys)}" if keys else None
+
+
+def dropped_note(work, note, reopen):
+    today = datetime.date.today().isoformat()
+    kept = f"its branch `{work.branch}` is kept with the trail" if work.branch \
+        else "the trail and the note stay in the project folder"
+    summary = [f"- `{work.name}` dropped on the human's word: nothing landed, and {kept}.",
+               f"- Note: `{note}`.", f"- Trail: `{work.trail}`."]
+    changes = "\n".join(f"- Reopened item `{slug}`." for slug in reopen) or "None."
+    sections = [f"# {today} - report - {work.name} dropped", "## Summary", "\n".join(summary),
+                "## Changes", changes, "## Decisions", "None.", "## Open issues", "None."]
+    return "\n\n".join(sections) + "\n"
+
+
+def retired(project, work):
+    if not project.vc:
+        stopped = bool(work.session) and common.stop_session(work.session, project.root)
+        return f"no tree; session {work.session} {'stopped' if stopped else 'not stopped'}"
+    try:
+        sweep.retire(project, work.name)
+    except Refusal as refusal:
+        return f"tree not removed: {refusal}"
+    return f"tree removed, branch {work.branch} kept"
+
+
+def drop(project, line):
+    name, note = line.fields["name"], line.fields["note"]
+    work = next(work for work in works(project) if work.name == name)
+    with common.landing_lock(project, ROLE, f"report {name} dropped"):
+        reopen = taken_items(project, name)
+        write.apply(project, [write.Edit("note", (), dropped_note(work, note, reopen),
+                                         f"the drop's note entry for {name}"),
+                              write.Edit("remove-entry", (name,)),
+                              *(write.Edit("open-item", (slug,)) for slug in reopen)],
+                    f"memory: {name} dropped")
+    mark(project, line)
+    items = f"items {', '.join(reopen)} open again" if reopen else "no items taken"
+    common.say(ROLE, f"{name} dropped; STATUS line removed; {items}; {retired(project, work)}")
+    return 0
 
 
 def handle(project, line):
@@ -484,10 +561,12 @@ def handle(project, line):
     if failed is not None:
         common.say(ROLE, f"{name} FINISHED not confirmed: {failed}")
         return 1
+    if line.rule == "dropped":
+        return drop(project, line)
     filed, close, reopen, left = file_follow_ups(project, line, view)
-    said = items_line(name, close, reopen, left)
+    said = items_said(close, reopen, left)
     if said is not None:
-        common.say(ROLE, said)
+        common.say(ROLE, f"{name} items: {said}")
     still = named_line(project, name) if line.rule == "local" else None
     if still is not None:
         common.say(ROLE, still)
@@ -510,10 +589,11 @@ def handle_once(project, line):
 
 
 def main():
-    arguments = argparse.ArgumentParser(prog="report.py", description="Check a build's FINISHED "
-                                        "line by its facts, file its follow-ups, close as done the "
-                                        "items a landed work took, and name what it frees; or "
-                                        "relay a BLOCKED line.")
+    arguments = argparse.ArgumentParser(prog="report.py", description="Check a build's or an "
+                                        "explore's FINISHED line by its facts, file its follow-ups, "
+                                        "close as done the items a landed work took, and name what "
+                                        "it frees; close a dropped explore, its items open again "
+                                        "and its branch kept; or relay a BLOCKED line.")
     arguments.add_argument("--line", required=True, help="the FINISHED or BLOCKED line")
     arguments.add_argument("--project", default=".", help="a folder of the project (default: here)")
     args = arguments.parse_args()

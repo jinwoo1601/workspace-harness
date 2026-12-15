@@ -9,6 +9,7 @@ from pathlib import Path
 
 import common
 from common import Refusal
+from project import SETTINGS_REL, enabled_domains, find_marketplace, load_json
 
 ROLE = "state"
 SLOTS = (common.SYSTEM, common.MEMORY)
@@ -147,6 +148,37 @@ def orphan_lines(project, works, queued):
     return lines
 
 
+def domain_scripts(project):
+    settings = project.root / SETTINGS_REL
+    try:
+        names = enabled_domains(load_json(settings)) if settings.is_file() else []
+        marketplace = find_marketplace() if names else None
+    except Refusal:
+        return
+    for name in names:
+        try:
+            script = marketplace.plugin(name).fill / "scripts" / "state_lines.py"
+        except Refusal:
+            continue
+        if script.is_file():
+            yield name, script
+
+
+def domain_lines(project):
+    lines = []
+    for name, script in domain_scripts(project):
+        ran = subprocess.run([sys.executable, str(script)], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
+        if ran.returncode:
+            text = (f"{name} · state lines unread: exit {ran.returncode}: "
+                    f"{common.last_line(ran.stderr, ran.stdout)}")
+            lines.append((f"{name} unread", text, text))
+            continue
+        lines += [(f"{name} {text.split(' · ', 1)[0]}", text, text)
+                  for text in ran.stdout.splitlines() if text.strip()]
+    return lines
+
+
 def read_lines(project):
     source = str(project.root / project.status_rel)
     works = common.current_works(project.status_text(), source)
@@ -174,6 +206,7 @@ def read_lines(project):
         text = f"{entry.name} · queued {entry.queued} · {mark} · {common.queue_command(entry)}"
         lines.append((f"queued {entry.name}", text, text))
     lines += orphan_lines(project, works, [entry for entry, _ in marks])
+    lines += domain_lines(project)
     locks = common.lock_line(project)
     lines.append(("locks", locks, locks))
     return lines
@@ -209,7 +242,8 @@ def where(project, folder):
 def main():
     arguments = argparse.ArgumentParser(prog="state.py", description="One line per piece of "
                                         "work, then each queued work, then each orphan trail, "
-                                        "then the locks.")
+                                        "then the lines of each enabled domain plugin, then the "
+                                        "locks.")
     arguments.add_argument("--project", default=".", help="a folder of the project (default: here)")
     arguments.add_argument("--changes", action="store_true",
                            help="print only what changed since the caller's last read")

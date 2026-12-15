@@ -27,7 +27,7 @@ The harness's launch call filled this contract from its fixed text, the launch's
 
 ## 5. The way out
 
-At a real dead end the build stops, writes up why at `{{write_up}}`, and reports BLOCKED. A duration is not a finish condition. The human's ruling on a BLOCKED goes in the trail as a row with phase `ruling`, the words verbatim in its why, before the build goes on.
+At a real dead end the build stops, writes up why at `{{write_up}}`, and reports BLOCKED. A duration is not a finish condition. A wait on a lock or a slot is not a dead end: the build runs the waiting command as a background command, so no tool call's time limit ends the wait, and goes on when it ends. The human's ruling on a BLOCKED goes in the trail as a row with phase `ruling`, the words verbatim in its why, before the build goes on.
 
 ## The landing
 
@@ -35,12 +35,7 @@ At a real dead end the build stops, writes up why at `{{write_up}}`, and reports
 
 ## The report
 
-The build ends with exactly one of two lines, in plain ASCII:
-
-- `FINISHED - {{name}}; <how it ended>; note {{note}}`, how it ended as the landing above says.
-- `BLOCKED - {{name}}; <one-line reason>; write-up {{write_up}}`.
-
-Each line is also a trail row with phase `report` and the line as its decision, and that row is the trail's last. {{address}}
+{{ending}}
 <!-- fragment builder development -->
 **The builder** is pstack, started by its skill `pstack:poteto-mode` naming this contract.
 <!-- fragment builder not -->
@@ -71,7 +66,26 @@ The landing rule is forge. The build pushes its own branch `{{branch}}`, never t
 Who merges is the landing call: once that head is the proven tree and current with `{{main}}`, the build merges the pull request by the forge's CLI.
 <!-- fragment merge person -->
 Who merges is {{who_merges}}: the build merges nothing and reports the pull request.
+<!-- fragment ending build -->
+The build ends with exactly one of two lines, in plain ASCII:
+
+- {{finished}}, how it ended as the landing above says.
+- {{blocked}}.
+
+{{last_row}} {{address}}
+<!-- fragment ending explore -->
+this explore ends with exactly one line, in plain ASCII, on the human's word or at a dead end. Where the human accepts the work as it stands, their words go in the trail as a row with phase `G2`, verbatim, the landing note at `{{note}}` says why and what changed, and the work lands as a build does, its line {{finished}}, how it ended as this landing says: {{landing}} Where the human drops the work, its line is `FINISHED - {{name}}; dropped; note {{note}}`, the note saying why it was dropped, kept beside the trail and, under version control, committed with it on the work's own branch; nothing lands. At a dead end its line is {{blocked}}, the write-up saying why. {{last_row}} {{send}}
+<!-- fragment finished line -->
+`FINISHED - {{name}}; <how it ended>; note {{note}}`
+<!-- fragment blocked line -->
+`BLOCKED - {{name}}; <one-line reason>; write-up {{write_up}}`
+<!-- fragment last_row line -->
+Each line is also a trail row with phase `report` and the line as its decision, and that row is the trail's last.
+<!-- fragment send session -->
+Send the line to the main session, `{{session}}`, by Claude Code's cross-session messaging.
+<!-- fragment send none -->
+No main session was live when this session was launched: the trail's report row is the report, and the main session's tick reads it.
 <!-- fragment address session -->
-Send the line to the main session, `{{session}}`, by Claude Code's cross-session messaging. When the build starts, and when it goes on after a ruling on its BLOCKED, it first sends the main session the line `BUILDING - {{name}}` the same way, so the main session watches it.
+{{send}} When the build starts, and when it goes on after a ruling on its BLOCKED, it first sends the main session the line `BUILDING - {{name}}` the same way, so the main session watches it.
 <!-- fragment address none -->
-No main session was live when the build was launched: the trail's report row is the report, and the main session's tick reads it.
+{{send}}

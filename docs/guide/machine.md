@@ -16,7 +16,7 @@ The domain plugins are not installed for the whole machine. Each project enables
 
 ## Set pstack's models once
 
-pstack picks a model for each of its roles from a model file in Claude Code's config folder. Its setup skill, `/pstack:setup-pstack`, writes that file. Run the skill once per machine and choose a budget. A build session's own model and effort come from the project's `Build session` line instead (see [Start a project](new-project.md)).
+pstack picks a model for each of its roles from a model file in Claude Code's config folder. Its setup skill, `/pstack:setup-pstack`, writes that file. Run the skill once per machine and choose a budget. A build session's own model and effort come from the project's `Build session` line instead (see [Start a project](new-project.md)), or from the model you name for that work when you open it.
 
 ## Set up auto mode
 

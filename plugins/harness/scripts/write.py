@@ -17,6 +17,7 @@ GIT_SLOTS = (common.MAIN,)
 ITEM_KINDS = ("deferral", "candidate", "feature", "upstream")
 ITEM_ROUTES = ("light-lane", "feature", "design-branch", "standing-ruling", "optimization-run",
                "untriaged")
+ITEM_ALLOWED = {"kind": ITEM_KINDS, "route": ITEM_ROUTES}
 ITEM_STATUS = re.compile(r"open|taken \S+")
 ITEM_KEYS = ("slug", "kind", "route", "status", "checked", "raised", "title", "id", "refs")
 ITEM_REQUIRED = ITEM_KEYS[:7]
@@ -115,7 +116,9 @@ def parse_item(text, source, stem=None):
         if key in fields:
             raise Refusal(f"{source}:{number}: duplicate key {key}")
         if not ITEM_VALID[key](value):
-            raise Refusal(f"{source}:{number}: bad {key}: {value}")
+            allowed = ITEM_ALLOWED.get(key)
+            raise Refusal(f"{source}:{number}: bad {key}: {value}"
+                          + (f"; allowed: {', '.join(allowed)}" if allowed else ""))
         fields[key] = value
     missing = [key for key in ITEM_REQUIRED if key not in fields]
     if missing:

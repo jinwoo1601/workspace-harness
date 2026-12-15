@@ -182,13 +182,13 @@ def delete_directory(path):
                       "a rerun finishes it")
 
 
-def remove(record, main_branch):
+def remove(record, main_branch, retired=False):
     path, main = Path(record.path), Path(record.main)
     tracked = (path / ".plastic").exists() or registered(path)
     if path.exists():
         plastic.on_main(main, main_branch)
-        landed = plastic.preview(plastic.branch_spec(record.branch), main)
-        if not landed.nothing:
+        if not retired and not plastic.preview(plastic.branch_spec(record.branch),
+                                               main).nothing:
             raise Refusal(f"{plastic.branch_spec(record.branch)} has not landed on "
                           f"{plastic.branch_name(main_branch)}")
         if tracked:
