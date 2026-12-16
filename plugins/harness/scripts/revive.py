@@ -10,7 +10,6 @@ import time
 from pathlib import Path, PurePosixPath
 
 import common
-import land
 import launch
 import report
 import start
@@ -28,6 +27,7 @@ SAID = "revive-said"
 NEEDED = "the watch is needed"
 UNNEEDED = "nothing needs the watch"
 COPY = re.compile(r"(?:started a copy as|claude logs) ([0-9a-f]{8})")
+STOP = "stop"
 TS = re.compile(r"(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?(?:Z|\+00:00)")
 
 
@@ -39,6 +39,7 @@ class Seen:
     landed: bool
     report: common.TrailRow | None
     ruled: bool
+    stopped: bool
     last: common.TrailRow | None
     entry: dict | None
     quiet: float
@@ -90,7 +91,7 @@ def observe(project, work, entries, branches, now):
     entry = next((entry for entry in entries if entry.get("sessionId") == work.session), None)
     return Seen(work, place, project.facts.need(common.LANDING_RULE),
                 work.branch in branches.landed, rows[reports[-1]] if reports else None,
-                answered(after), rows[-1] if rows else None, entry,
+                answered(after), stopped(rows), rows[-1] if rows else None, entry,
                 now - max(times, default=0), wait_in(place))
 
 
@@ -112,10 +113,18 @@ def idle(entry):
                                or entry.get("state") in common.FINISHED_STATES)
 
 
+def stopped(rows):
+    # The human's stop holds until a later row: revive's, the build's own or a ruling.
+    last = next((row for row in reversed(rows) if row.phase != "report"), None)
+    return last is not None and last.phase == STOP
+
+
 def reported(seen):
     if seen.report is None:
         return False
     line = report.decision_line(seen.report)
+    if report.GRAMMAR["dropped"].fullmatch(line):
+        return True
     if line.startswith("FINISHED - "):
         return seen.rule != "local" or seen.landed
     return line.startswith("BLOCKED - ") and not seen.ruled
@@ -135,9 +144,9 @@ def forge_reported(project, work):
     return line is not None and line.rule == "forge"
 
 
-def record_row(project, seen, decision, why, evidence, result):
+def record_row(project, seen, decision, why, evidence, result, phase=ROLE):
     work = seen.work
-    common.append_row(seen.place / work.trail, "revive", decision, why, evidence, result,
+    common.append_row(seen.place / work.trail, phase, decision, why, evidence, result,
                       before="report")
     if not project.vc:
         return ""
@@ -148,10 +157,9 @@ def record_row(project, seen, decision, why, evidence, result):
     return ""
 
 
-def resume_failure(work, place):
+def resume_failure(work, place, prompt):
     try:
-        result = common.run_claude(["--bg", "--resume", work.session, launch.resume_prompt(work)],
-                                   cwd=place)
+        result = common.run_claude(["--bg", "--resume", work.session, prompt], cwd=place)
     except Refusal as refusal:
         return str(refusal), None
     if result is None:
@@ -169,10 +177,16 @@ def adopt(project, work, session):
     start.record(project, dataclasses.replace(work, session=session), session, ROLE)
 
 
+def opening(project, work):
+    if launch.is_build(project, work):
+        return launch.pickup_prompt(project, work)
+    return start.restart_prompt(project, work)
+
+
 def replace_session(project, seen, cause):
     work = seen.work
     try:
-        prompt = launch.pickup_prompt(project, work)
+        prompt = opening(project, work)
     except Refusal as refusal:
         raise Refusal(f"{cause}; no fresh session: {refusal}") from None
     if seen.entry is not None and has_pid(seen.entry) \
@@ -210,7 +224,7 @@ def adopt_copy(project, seen, why, copy):
 
 def resume(project, seen, why):
     work = seen.work
-    reason, copy = resume_failure(work, seen.place)
+    reason, copy = resume_failure(work, seen.place, launch.resume_prompt(work))
     if reason is None and copy is not None:
         adopt_copy(project, seen, why, copy)
         return
@@ -226,20 +240,121 @@ def resume(project, seen, why):
     common.say(ROLE, f"{work.name} resume failed ({reason}); fresh session {session}{kept}{turn}")
 
 
+def seen_for(flag, project, work, entries, branches, now):
+    if not work.started or not work.session:
+        raise Refusal(f"{flag}: {work.name} has no session")
+    return observe(project, work, entries, branches, now)
+
+
+def finished(seen):
+    if seen.landed:
+        return "landed"
+    done = seen.report is not None and report.decision_line(seen.report).startswith("FINISHED - ")
+    return "reported" if done else None
+
+
+def ended_as(project, seen):
+    if launch.is_build(project, seen.work):
+        kind = classify(seen).name
+        return kind if kind in ("landed", "reported") else None
+    return finished(seen)
+
+
+def stop_live(project, seen, flag):
+    work = seen.work
+    if seen.entry is None or not has_pid(seen.entry):
+        return seen
+    if not common.stop_session(work.session, project.root):
+        raise Refusal(f"{flag}: the session {work.session} could not be stopped")
+    return dataclasses.replace(seen, entry=None)
+
+
 def fresh(project, work, entries, branches, now):
-    if not work.started or not launch.is_build(project, work):
-        raise Refusal(f"--fresh: {work.name} is not a started build")
-    seen = observe(project, work, entries, branches, now)
-    kind = classify(seen).name
-    if kind in ("landed", "reported"):
+    seen = seen_for("--fresh", project, work, entries, branches, now)
+    kind = ended_as(project, seen)
+    if kind is not None:
         raise Refusal(f"--fresh: {work.name} is {kind}, so its session stays")
     why = "fresh on request"
+    if not launch.is_build(project, work):
+        restart(project, stop_live(project, seen, "--fresh"), why)
+        return
     session = replace_session(project, seen, f"--fresh for session {work.session}")
     kept = record_row(project, seen, f"session {work.session} replaced by fresh session {session}",
                       why, "revive --fresh", "fresh")
     turn = first_turn_note(project, seen, session)
     common.say(ROLE, f"{work.name} session {work.session} replaced by fresh session {session} "
                      f"({why}){kept}{turn}")
+
+
+def restart(project, seen, why):
+    work = seen.work
+    reason, copy = resume_failure(work, seen.place, start.RESTARTED)
+    if reason is None and copy is not None:
+        adopt_copy(project, seen, why, copy)
+        return
+    if reason is None:
+        kept = record_row(project, seen, f"restarted session {work.session}", why,
+                          "revive --fresh", "resumed")
+        common.say(ROLE, f"{work.name} restarted session {work.session} ({why}){kept}")
+        return
+    session = replace_session(project, seen, f"resume of {work.session} failed: {reason}")
+    kept = record_row(project, seen, f"resume of {work.session} failed: {reason}; fresh session "
+                                     f"{session}", why, "revive --fresh", "fresh")
+    turn = first_turn_note(project, seen, session)
+    common.say(ROLE, f"{work.name} resume failed ({reason}); fresh session {session} ({why})"
+                     f"{kept}{turn}")
+
+
+def stop(project, work, entries, branches, now):
+    seen = stop_live(project, seen_for("--stop", project, work, entries, branches, now), "--stop")
+    why = "stop on request"
+    kept = record_row(project, seen, f"stopped session {work.session}", why, "revive --stop",
+                      "stopped", STOP)
+    common.say(ROLE, f"{work.name} session {work.session} stopped ({why}); its STATUS line and "
+                     f"tree stay{kept}")
+
+
+def dropped_text(name, said):
+    return (f"# Dropped - {name}\n\nDropped on the human's word, quoted in the main session: "
+            f"\"{said}\".\n\nNothing of it lands.\n")
+
+
+def unmerged(project, seen):
+    line = report.parse(report.decision_line(seen.report), project) if seen.report else None
+    if seen.landed or line is None or line.rule != "forge":
+        return False
+    url = line.fields["url"]
+    state = (report.pull_request(url, "state") or {}).get("state")
+    if state != "CLOSED":
+        raise Refusal(f"--drop: {seen.work.name}'s pull request {url} is "
+                      f"{state or 'unread by the forge CLI'}; only one closed unmerged is dropped")
+    return True
+
+
+def drop(project, work, entries, branches, now, said):
+    seen = seen_for("--drop", project, work, entries, branches, now)
+    note = f"{PurePosixPath(work.trail).parent}/dropped.md"
+    line = f"FINISHED - {work.name}; dropped; note {note}"
+    again = seen.report is not None and seen.last is seen.report \
+        and report.decision_line(seen.report) == line
+    kind = None if again or unmerged(project, seen) else finished(seen)
+    if kind is not None:
+        raise Refusal(f"--drop: {work.name} is {kind}, so its report closes it")
+    seen = stop_live(project, seen, "--drop")
+    if not again:
+        common.write_text(seen.place / note, dropped_text(work.name, said))
+        common.append_row(seen.place / work.trail, "report", line, said, "revive --drop",
+                          "dropped")
+        if project.vc:
+            project.vc.commit(project, seen.place, f"{work.name}: dropped on the human's word",
+                              [note, work.trail])
+    code = report.handle_once(project, report.parse(line, project))
+    if code is None:
+        common.say(ROLE, f"{work.name} already handled")
+        return 0
+    if code == 0:
+        report.after_landing(project)
+    return code
 
 
 def merged_note(work, line, today):
@@ -376,6 +491,7 @@ class Class:
 
 CLASSES = (Class("landed", lambda seen: seen.landed, settle),
            Class("reported", reported, settle),
+           Class("stopped", lambda seen: seen.stopped, leave),
            Class("waiting", lambda seen: waiting(seen.entry), leave,
                  notice=lambda seen: waiting_notice(seen.work)),
            Class("gone", lambda seen: seen.entry is None,
@@ -408,97 +524,22 @@ def tree_end(work, place, row):
     return Ended(work.name, (place / work.trail).as_posix(), work.trail, row, False)
 
 
-def explore_end(project, work):
+def session_end(project, work):
     place = launch.place_of(project, work)
-    if work.entry != "explore" or place is None or not work.trail \
+    if place is None or not work.trail \
             or not (place / work.trail).is_file():
         return None
     rows = common.trail_rows(place / work.trail)
     return tree_end(work, place, rows[-1]) if rows and rows[-1].phase == "report" else None
 
 
-def landed_trails(project, name):
-    before, after = land.NOTE_TRAIL.split("{trail}")
-    trail = re.compile(f"{re.escape(before)}(.+){re.escape(after)}")
-    for path in sorted(project.memory.glob("*.md")):
-        if not common.DATE.fullmatch(path.stem):
-            continue
-        lines = common.read_text(path).split("\n")
-        heading = land.NOTE_HEADING.format(day=path.stem, name=name)
-        for start in (index for index, line in enumerate(lines) if line == heading):
-            end = next((index for index in range(start + 1, len(lines))
-                        if lines[index].startswith("# ")), len(lines))
-            yield from (match[1] for match in map(trail.fullmatch, lines[start + 1:end]) if match)
-
-
-def finished(row):
-    return row.phase == "report" and report.decision_line(row).startswith("FINISHED - ")
-
-
-def unreported_explore(path):
-    try:
-        rows = common.trail_rows(path) if path.is_file() else []
-    except Refusal:
-        return False
-    # A FINISHED row ends a work; the rows after it are a later work reusing the trail.
-    last = max((index for index, row in enumerate(rows) if finished(row)), default=-1)
-    return any(row.phase == "G0" and (entry := land.ENTRY_WORD.search(row.decision))
-               and entry[1] == "explore" for row in rows[last + 1:])
-
-
-def landed_unreported(project, tree, name):
-    # The tree is the latest work of its name, so the latest landing entry names its trail.
-    rel = next(reversed([*landed_trails(project, name)]), None)
-    return rel is not None and unreported_explore(tree.path / rel)
-
-
-def leftovers(project):
-    works = common.current_works(project.status_text(), str(project.root / project.status_rel))
-    open_names = {value for work in works for value in (work.name, work.branch) if value}
-    for tree in project.vc.trees(project) if project.vc else ():
-        name = tree.path.name
-        if name in open_names or tree.branch in open_names \
-                or not landed_unreported(project, tree, name):
-            continue
-        try:
-            if project.vc.keep_reason(project, tree) is None:
-                yield tree, None
-        except Refusal as refusal:
-            yield tree, refusal
-
-
-def close_leftovers(project, entries, said):
-    refused = 0
-    for tree, refusal in leftovers(project):
-        name, where = tree.path.name, tree.path.as_posix()
-        if refusal is not None:
-            common.say(ROLE, f"{name} refused: {refusal}")
-            refused += 1
-            continue
-        how = "landed with no report"
-        with common.landing_lock(project, ROLE, f"revive {name} {how}"):
-            close, _, left = report.sorted_items(project, name, [])
-            edits = [write.Edit("close-item", (slug, "done")) for slug in close]
-            if edits:
-                note = write.Edit("note", (), report.items_note(name, how, close, []),
-                                  f"the tick's note entry for {name}")
-                write.apply(project, [note, *edits], f"memory: {name} items")
-        reason, = sweep.removals(project, [tree], entries, quiet=True)
-        items = report.items_said(close, [], left)
-        told = f"{name} {how}; " + (f"items {items}; " if items else "") + f"tree {where}"
-        if reason is None:
-            common.say(ROLE, f"{told} removed")
-        else:
-            said.tell(common.Work(name), (f"leftover {where} {reason}", f"{told} kept: {reason}"))
-    return refused
-
-
 def ended(project, trees, whole, tell=True):
     found, refused = [], 0
     if whole:
         view = report.main_view(project)
-        base = project.facts.need(common.REQUIREMENTS).split("<", 1)[0].strip("/")
-        for rel, text in view.trails(base):
+        bases = dict.fromkeys(report.base_of(project, slot)
+                              for slot in (common.REQUIREMENTS, common.DESIGN_DOCS))
+        for rel, text in (pair for base in bases for pair in view.trails(base)):
             name = PurePosixPath(rel).parent.name
             try:
                 rows = common.trail_rows(view.where(rel), text)
@@ -541,11 +582,24 @@ def unhandled(project, found):
             yield end, None, refusal
 
 
-def scan(project, trees, skip, whole):
+def owed_starts(project, end, line):
+    if line.rule != "local" or not end.on_main:
+        return []
+    return report.owed(project, report.main_view(project), end.rel)
+
+
+def scan(project, trees, skip, whole, said):
     found, refused = ended(project, trees, whole)
     for end, line, refusal in unhandled(project, found):
         if refusal is None and line is not None and line.fields["name"] not in skip:
             try:
+                rows = owed_starts(project, end, line)
+                if rows:
+                    name = line.fields["name"]
+                    said.tell(common.Work(name), (f"owed {', '.join(rows)}",
+                                                  f"{name} landed; waits on the start call for "
+                                                  f"{', '.join(rows)}"))
+                    continue
                 report.handle_once(project, line)
             except Refusal as error:
                 refusal = error
@@ -561,7 +615,8 @@ def answered(rows):
 
 def parked(rows):
     reports = [index for index, row in enumerate(rows) if row.phase == "report"]
-    return bool(reports) and report.decision_line(rows[reports[-1]]).startswith("BLOCKED - ") \
+    return stopped(rows) or bool(reports) \
+        and report.decision_line(rows[reports[-1]]).startswith("BLOCKED - ") \
         and not answered(rows[reports[-1] + 1:])
 
 
@@ -578,7 +633,7 @@ def watch_needed(project):
             continue
         if not (launch.is_build(project, work) or forge_reported(project, work)):
             try:
-                end = explore_end(project, work)
+                end = session_end(project, work)
             except Refusal:
                 return True
             trees += [end] if end else []
@@ -591,7 +646,7 @@ def watch_needed(project):
         if not parked(rows):
             return True
         trees.append(tree_end(work, place, rows[-1]))
-    if queued(project) or any(True for _ in leftovers(project)):
+    if queued(project):
         return True
     found, refused = ended(project, trees, True, tell=False)
     return bool(refused) or any(line is not None or refusal is not None
@@ -602,23 +657,43 @@ def main():
     arguments = argparse.ArgumentParser(prog="revive.py", description="The tick: resume or "
                                         "replace each stalled build from what is on disk, name "
                                         "each work session waiting on a prompt, handle each "
-                                        "report row no message handled, a build's or an "
-                                        "explore's, and close a landed explore whose line never "
-                                        "came; print only "
+                                        "report row no message handled, a build's, an explore's "
+                                        "or a design's, a design's once each row ready at its "
+                                        "landing has had its start call; print only "
                                         "what it did, and, once nothing needs the watch, the "
-                                        f"line '{ROLE}: {UNNEEDED}'.")
+                                        f"line '{ROLE}: {UNNEEDED}'. With --name and one of "
+                                        "--fresh, --stop or --drop, restart, stop or drop that "
+                                        "work, at any stage, on the human's word.")
     arguments.add_argument("--name", help="one work (default: every started work on STATUS)")
     arguments.add_argument("--project", default=".", help="a folder of the project (default: here)")
-    arguments.add_argument("--fresh", action="store_true", help="with --name: replace that "
-                           "build's session with a fresh launch, which gains Remote Control")
+    arguments.add_argument("--fresh", action="store_true", help="with --name: restart that "
+                           "work's session; a build's is replaced by a fresh launch, which gains "
+                           "Remote Control, picked up from its contract; any other's is resumed "
+                           "under its id and told to wait for the human, or launched fresh where "
+                           "the resume fails")
+    arguments.add_argument("--stop", action="store_true", help="with --name: stop that work's "
+                           "session; its STATUS line and tree stay, and the tick resumes it no "
+                           "more until --fresh restarts it")
+    arguments.add_argument("--drop", action="store_true", help="with --name and --said: drop "
+                           "that work, which has not landed: stop its session, write its "
+                           "dropped note and report row, and close it as report does a dropped "
+                           "line, its items open again and its branch kept")
+    arguments.add_argument("--said", help="with --drop: the human's words, verbatim")
     arguments.add_argument("--needed", action="store_true", help="act on nothing; print "
                            f"'{ROLE}: {NEEDED}' or '{ROLE}: {UNNEEDED}' by the rule the tick "
                            "ends on")
     args = arguments.parse_args()
-    if args.fresh and args.name is None:
-        raise Refusal("--fresh needs --name: it replaces one build's session")
-    if args.needed and (args.name is not None or args.fresh):
-        raise Refusal("--needed takes no --name or --fresh: it answers for the whole project")
+    acts = [flag for flag in ("fresh", "stop", "drop") if getattr(args, flag)]
+    if len(acts) > 1:
+        raise Refusal(f"--{acts[0]} and --{acts[1]}: give one of --fresh, --stop and --drop")
+    if acts and args.name is None:
+        raise Refusal(f"--{acts[0]} needs --name: it acts on one work's session")
+    if args.needed and (args.name is not None or acts):
+        raise Refusal(f"--needed takes no --name or --{acts[0] if acts else 'fresh'}: it answers "
+                      f"for the whole project")
+    if args.drop != (args.said is not None) or args.said is not None and not args.said.strip():
+        raise Refusal("--drop needs --said with the human's words, and --said goes only with "
+                      "--drop")
     project = common.open_project(args.project, SLOTS, GIT_SLOTS)
     if args.needed:
         common.say(ROLE, NEEDED if watch_needed(project) else UNNEEDED)
@@ -639,6 +714,11 @@ def main():
     if args.fresh:
         fresh(project, works[0], entries, branches, now)
         return 0
+    if args.stop:
+        stop(project, works[0], entries, branches, now)
+        return 0
+    if args.drop:
+        return drop(project, works[0], entries, branches, now, args.said.strip())
     refused, observed, explored, skip = 0, [], [], set()
     said = Said(project, None if args.name is None else {args.name})
     handled = report.handled(project)
@@ -647,7 +727,7 @@ def main():
             continue
         if not (launch.is_build(project, work) or forge_reported(project, work)):
             try:
-                end = explore_end(project, work)
+                end = session_end(project, work)
             except Refusal as refusal:
                 common.say(ROLE, f"{work.name} refused: {refusal}")
                 refused += 1
@@ -674,13 +754,11 @@ def main():
             refused += 1
     trees = [tree_end(seen.work, seen.place, seen.last) for seen in observed
              if seen.last is not None]
-    refused += scan(project, trees + explored, skip, args.name is None)
+    refused += scan(project, trees + explored, skip, args.name is None, said)
     marked = report.handled(project)
     if any(not line.startswith("BLOCKED - ") and handled.get(line) != stamp
            for line, stamp in marked.items()):
         sweep.quietly(project)
-    if args.name is None:
-        refused += close_leftovers(project, entries, said)
     said.keep()
     if args.name is None:
         state.start_queued(project)

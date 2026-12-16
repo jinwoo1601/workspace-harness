@@ -159,13 +159,14 @@ def undo_merge(tree, before, merged):
     return None
 
 
-def land_tree(project, tree, branch, check, main_lock=contextlib.nullcontext):
+def land_tree(project, tree, branch, check, main_lock=contextlib.nullcontext, before=None):
     main = project.main
-    tree_before = head(tree)
-    main_seen = main_head(project)
-    take_main_in(tree, branch, main, main_seen)
     merged = head(tree)
+    tree_before = before or merged
+    main_seen = main_head(project)
     try:
+        take_main_in(tree, branch, main, main_seen)
+        merged = head(tree)
         design = unchecked_only(project, main_seen, merged)
         if design:
             common.say(ROLE, f"every path landed is under {design}; no full check")
@@ -210,6 +211,23 @@ def landing_note(work):
     return PurePosixPath(work.trail).parent / "landing.md"
 
 
+def report_row(project, work, tree):
+    import report  # report imports launch, which imports land
+    trail = tree / work.trail
+    rows = common.trail_rows(trail)
+    kept = report.LOCAL_ROW.fullmatch(report.decision_line(rows[-1])) \
+        if rows and rows[-1].phase == "report" else None
+    if kept is not None and kept["name"] == work.name:
+        return kept["note"], False
+    folder = PurePosixPath(work.trail).parent
+    note = next((rel for rel in (landing_note(work), folder / "design.md")
+                 if (tree / rel).is_file()), PurePosixPath(work.trail)).as_posix()
+    evidence = report.landing_evidence(project, work, tree) if work.entry == "design" else note
+    common.append_row(trail, "report", report.local_key(work.name, note),
+                      "the landing call records the landing", evidence, "landed")
+    return note, True
+
+
 def note_text(project, work, tree, landed, check, design, today):
     trail = PurePosixPath(work.trail)
     landing = landing_note(work)
@@ -229,7 +247,7 @@ def note_text(project, work, tree, landed, check, design, today):
     return "\n\n".join(sections) + "\n"
 
 
-def record(project, work, tree, landed, check, design=None):
+def record(project, work, tree, landed, check, design, note):
     import report  # report imports launch, which imports land
     today = datetime.date.today()
     edits = [write.Edit("remove-entry", (work.name,)),
@@ -239,7 +257,7 @@ def record(project, work, tree, landed, check, design=None):
     try:
         write.apply(project, edits, common.LANDED_SUBJECT.format(
             name=work.name, change=project.vc.short(landed)), today)
-        report.forget(project, work.name, landing_note(work).as_posix(), ROLE)
+        report.forget(project, work.name, note, ROLE)
     except Refusal as refusal:
         raise Landed(f"landed {project.vc.short(landed)} on {project.main}, but its memory was "
                      f"not written: {refusal}") from None
@@ -247,7 +265,9 @@ def record(project, work, tree, landed, check, design=None):
 
 def main():
     arguments = argparse.ArgumentParser(prog="land.py", description="Land the work in this "
-                                        "tree: take the main branch in, run the full check "
+                                        "tree: commit its trail's FINISHED report row unless "
+                                        "the trail ends in it, take the main branch in, run "
+                                        "the full check "
                                         "unless every path landed is under the Design docs "
                                         "folder or the No-check paths, move the main branch "
                                         "to the tree's head.")
@@ -291,10 +311,18 @@ def main():
             if common.git(tree, "status", "--porcelain").strip():
                 raise Refusal(f"the tree {tree.as_posix()} has uncommitted changes")
             project.vc.gate(project, [project.status_rel, project.note_rel(datetime.date.today())])
-        landed, design = land_tree(project, tree, branch, check, main_lock)
+            before = head(tree)
+            try:
+                note, written = report_row(project, work, tree)
+                if written:
+                    project.vc.commit(project, tree, f"{work.name}: report row", [work.trail])
+            except BaseException:
+                common.run_git(tree, "reset", "-q", "--hard", before)
+                raise
+        landed, design = land_tree(project, tree, branch, check, main_lock, before)
         try:
             with main_lock():
-                record(project, work, tree, landed, check, design)
+                record(project, work, tree, landed, check, design, note)
         except Landed as landed_only:
             common.say(ROLE, str(landed_only))
             return 1

@@ -156,7 +156,7 @@ def ending_parts(project, name, trail, rule, address):
         side = {"grant": "none", "landing": rule, "branch": f"worktree-{name}",
                 "land": plugin_call("land")}
     choices = {"grant": side["grant"], "landing": side["landing"], "finished": "line",
-               "blocked": "line", "last_row": "line",
+               "blocked": "line", "last_row": "local" if rule == "local" else "line",
                "send": "none" if address is None else "session"}
     values = {"name": name, "trail": str(trail), "note": f"{folder}/landing.md",
               "write_up": f"{folder}/blocked.md", "branch": side["branch"], "land": side["land"],

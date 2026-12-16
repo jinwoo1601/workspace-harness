@@ -203,24 +203,41 @@ def place(project, name, role):
 def vacant(project, tree, branch):
     if os.path.lexists(tree) or plastic.record_file(tree).exists():
         raise Refusal(f"the tree {tree.as_posix()} already exists")
-    if hooks.branch_exists(branch, project.root):
+    if hooks.branch_exists(branch, project.root) and not spent(project, branch):
         raise Refusal(f"the branch {branch} already exists")
+
+
+def spent(project, branch):
+    # The sweep keeps a landed branch, as Plastic cannot delete one holding changesets; such a
+    # branch is set aside so a later work can take its name.
+    return bool(changesets(project.root, branch)) and landed(project, branch)
+
+
+def set_aside(project, branch):
+    if not spent(project, branch):
+        raise Refusal(f"the branch {branch} already exists")
+    number = head_row(changesets(project.root, branch), branch)[0]
+    name = plastic.branch_name(branch)
+    aside = f"{name.rsplit('/', 1)[-1]}-landed-{number}"
+    plastic.cm(["branch", "rename", plastic.branch_spec(name), aside], cwd=project.root)
+    return f"the landed branch {name} set aside as {name.rsplit('/', 1)[0]}/{aside}"
 
 
 @kernel_refusal
 def cut(project, name, trail, tree, branch):
+    aside = set_aside(project, branch) if hooks.branch_exists(branch, project.root) else None
     here = plastic.where(project.root)
     record = plastic.TreeRecord(main=str(project.root), workspace=f"{project.root.name}-{name}",
                                 path=str(tree), branch=branch,
                                 parent=plastic.branch_name(here.branch),
                                 repository=here.repository)
     hooks.cut(project.root, record, plastic.Deadline(hooks.CUT_SECONDS))
-    if trail is None:
-        return
-    copy = tree / trail
-    copy.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(project.root / trail, copy)
-    check_in(tree, [copy], f"{name}: trail from G0")
+    if trail is not None:
+        copy = tree / trail
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(project.root / trail, copy)
+        check_in(tree, [copy], f"{name}: trail from G0")
+    return aside
 
 
 def changesets(root, branch, spec=None):

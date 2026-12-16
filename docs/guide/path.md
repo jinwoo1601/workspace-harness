@@ -20,13 +20,13 @@ The explore's first prompt, from `start`, tells it how it ends. It ends with one
 - **You drop it.** It writes a note saying why, commits it with its trail on its own branch, and sends `FINISHED - <work>; dropped; note <folder>/landing.md`. Nothing lands. The `report` call removes its STATUS line, returns the items it took to open, stops its session and removes its tree. The branch stays, with the trail and the note.
 - **A dead end.** It writes up why and sends `BLOCKED - <work>; <reason>; write-up <folder>/blocked.md`, which the main session relays to you.
 
-Where a main session was live when the explore started, the prompt names it, and the line goes to it by cross-session messaging. Otherwise the trail's report row is the report, and the main session's tick reads it: a dropped or blocked explore's row in its tree, a landed one's on the main branch. An explore sends no `BUILDING` line, and the tick never resumes or replaces an explore session, nor stops one whose work has neither landed nor left a report row. Where an explore lands by the local landing rule and its line never comes, the tick still finds its tree from the landing call's dated-note entry, and closes it (see [The main session](main-session.md#the-tick)).
+Where a main session was live when the explore started, the prompt names it, and the line goes to it by cross-session messaging. Otherwise the trail's report row is the report, and the main session's tick reads it: a dropped or blocked explore's row in its tree, a landed one's on the main branch. An explore sends no `BUILDING` line, and the tick never resumes or replaces an explore session, nor stops one whose work has neither landed nor left a report row. Where an explore lands by the local landing rule, the landing call writes its `FINISHED` report row, so the tick closes it even when its line never comes (see [The main session](main-session.md#the-tick)).
 
 ## Design and its lock
 
 `/harness:system-design-doc` works out the design from your words, with the `researcher` agent looking up outside facts. It asks you only the forks and taste calls your words leave open, has the `doc-writer` agent write the pages once, then shows you the finished doc once. The skill's steps name where each part is filed.
 
-`/harness:g1-lock` locks the design. Its step 3 says what counts as your lock word. A big design becomes backlog rows. At the lock, the skill's step 5 opens each row whose depends-on rows have landed, and the main session opens the rest as those land.
+`/harness:g1-lock` locks the design. Its step 3 says what counts as your lock word. A big design becomes backlog rows. At the lock, the skill's step 5 opens each row whose depends-on rows have landed, and the main session opens the rest as those land. Under the local landing rule the design closes once each row ready at its landing has been started or queued (see [The main session](main-session.md#the-tick)).
 
 ## Requirements and their lock
 

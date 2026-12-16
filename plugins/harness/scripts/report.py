@@ -44,6 +44,8 @@ COLUMNS = {"name": lambda cell: cell == "name", "kind": lambda cell: cell == "ki
            "depends": lambda cell: cell.startswith("depends")}
 NO_DEPENDS = ("none", "-", "")
 UNDELIVERED = re.compile(r"not delivered|undelivered", re.IGNORECASE)
+READY_AT_LANDING = "rows ready at landing: "
+NO_ROWS = "none"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -245,7 +247,9 @@ def local_facts(project, line, trail):
              (f"the landing note {note} is on {main}", lambda: view.text(note) is not None),
              (f"the trail {trail} is on {main}", lambda: view.text(trail) is not None),
              (f"the trail {trail} on {main} ends in the report row '{expected}'",
-              lambda: ends_in(view, trail, expected)))
+              lambda: ends_in(view, trail, expected)),
+             ("every row ready at its landing has had its start call",
+              lambda: not owed(project, view, trail)))
     return facts, lambda: view
 
 
@@ -291,13 +295,12 @@ def dropped_facts(project, line, trail):
 
     def listed():
         found["work"] = next((work for work in works(project) if work.name == name), None)
-        return found["work"] is not None and found["work"].entry == "explore" \
-            and launch.place_of(project, found["work"]) is not None
+        return found["work"] is not None and launch.place_of(project, found["work"]) is not None
 
     def view():
         return FolderView(launch.place_of(project, found["work"]))
 
-    facts = ((f"{name} has a STATUS line with entry explore", listed),
+    facts = ((f"{name} has a STATUS line and a place", listed),
              (f"the trail {trail} in {name}'s place ends in the report row '{line.text}'",
               lambda: ends_in(view(), trail, line.text)),
              (f"the note {note} is in {name}'s place", lambda: view().text(note) is not None))
@@ -386,14 +389,17 @@ def backlog(text, source):
             for _, cells in rows]
 
 
+def base_of(project, slot):
+    return project.facts.need(slot).split("<", 1)[0].strip("/")
+
+
 def requirements_trail(project, name):
     slot = project.facts.need(common.REQUIREMENTS)
     folder = slot.replace("<work>", name) if "<work>" in slot else f"{slot.rstrip('/')}/{name}"
     return f"{folder.rstrip('/')}/{TRAIL}"
 
 
-def readiness(project, view):
-    on_status = {work.name for work in works(project)}
+def landed_test(project, view):
     landed = {}
 
     def is_landed(row_name):
@@ -402,13 +408,66 @@ def readiness(project, view):
             landed[row_name] = row is not None and row.phase == "report" \
                 and decision_line(row).startswith("FINISHED - ")
         return landed[row_name]
+    return is_landed
+
+
+def readiness(project, view, landing=None):
+    # A design being landed still has its STATUS line, which is not its one piece started.
+    on_status = {work.name for work in works(project)} - {landing}
+    is_landed = landed_test(project, view)
     return lambda row: row.name not in on_status and not is_landed(row.name) \
         and all(is_landed(depend) for depend in row.depends)
 
 
+def landing_evidence(project, work, tree):
+    rel = PurePosixPath(work.trail).parent / "design.md"
+    path = tree / rel
+    rows = backlog(common.read_text(path), path.as_posix()) if path.is_file() else []
+    ready = readiness(project, main_view(project), work.name)
+    names = [row.name for row in rows or [Row(work.name, work.kind, ())] if ready(row)]
+    return READY_AT_LANDING + (", ".join(names) or NO_ROWS)
+
+
+def owed(project, view, rel):
+    row = last_row(view, rel)
+    if row is None or row.phase != "report" or not row.evidence.startswith(READY_AT_LANDING):
+        return []
+    names = [name.strip() for name in row.evidence[len(READY_AT_LANDING):].split(",")]
+    names = [name for name in names if name and name != NO_ROWS]
+    if not names:
+        return []
+    on_status = {work.name for work in works(project) if work.started}
+    is_landed = landed_test(project, view)
+    # A piece whose trail is the design's own is not landed by the design's row.
+    return [name for name in names if name not in on_status
+            and common.queued_entry(project, name) is None
+            and (requirements_trail(project, name) == rel or not is_landed(name))]
+
+
+def held_designs(project):
+    if not project.facts.values.get(common.DESIGN_DOCS):
+        return {}
+    view = main_view(project)
+    done = handled(project)
+    found = {}
+    for rel, text in view.trails(base_of(project, common.DESIGN_DOCS)):
+        try:
+            rows = common.trail_rows(view.where(rel), text)
+        except Refusal:
+            continue
+        decision = decision_line(rows[-1]) if rows else ""
+        local = LOCAL_ROW.fullmatch(decision)
+        if local is None or decision in done:
+            continue
+        rows_owed = owed(project, view, rel)
+        if rows_owed:
+            found[local["name"]] = rows_owed
+    return found
+
+
 def freed(project, name):
     view = main_view(project)
-    base = project.facts.need(common.DESIGN_DOCS).split("<", 1)[0].strip("/")
+    base = base_of(project, common.DESIGN_DOCS)
     ready = readiness(project, view)
     found = {}
     for topic in view.folders(base):
@@ -452,11 +511,33 @@ def undelivered_texts(follow_up_texts, row):
     return follow_up_texts + [clause for clause in clauses if UNDELIVERED.search(clause)]
 
 
+def later_trail(project, name):
+    # A design with no backlog opens its one piece under its own name, started or queued.
+    work = next((work for work in works(project) if work.name == name and work.started), None)
+    if work is not None:
+        place = launch.place_of(project, work)
+        return place / work.trail if place is not None and work.trail else None
+    entry = common.queued_entry(project, name)
+    return project.root / entry.trail if entry is not None else None
+
+
+def later_items(project, name):
+    path = later_trail(project, name)
+    if path is None or not path.is_file():
+        return set()
+    rows = [row for row in common.trail_rows(path) if row.phase == "G0"]
+    return {slug for slug in taken_items(project, name)
+            if any(named(row.decision, slug) for row in rows)}
+
+
 def sorted_items(project, name, said):
     status = project.status_text()
     source = str(project.root / project.status_rel)
     close, reopen, left = [], [], []
+    own = later_items(project, name)
     for slug in taken_items(project, name):
+        if slug in own:
+            continue
         if any(named(text, slug) for text in said):
             reopen.append(slug)
         elif write.status_naming(status, slug, source) is not None:
@@ -508,7 +589,9 @@ def items_said(close, reopen, left):
 
 
 def named_line(project, name):
-    keys = write.status_keys(project.status_text(), name, str(project.root / project.status_rel))
+    status, source = project.status_text(), str(project.root / project.status_rel)
+    later = any(work.name == name and work.started for work in common.current_works(status, source))
+    keys = [key for key in write.status_keys(status, name, source) if not (later and key == name)]
     return f"{name} still named by STATUS entries {', '.join(keys)}" if keys else None
 
 
@@ -589,11 +672,14 @@ def handle_once(project, line):
 
 
 def main():
-    arguments = argparse.ArgumentParser(prog="report.py", description="Check a build's or an "
-                                        "explore's FINISHED line by its facts, file its follow-ups, "
+    arguments = argparse.ArgumentParser(prog="report.py", description="Check a build's, an "
+                                        "explore's or a design's FINISHED line by its facts, a "
+                                        "design's once each row ready at its landing has had its "
+                                        "start call, file its follow-ups, "
                                         "close as done the items a landed work took, and name what "
-                                        "it frees; close a dropped explore, its items open again "
-                                        "and its branch kept; or relay a BLOCKED line.")
+                                        "it frees; close a dropped work, whatever its entry, its "
+                                        "items open again and its branch kept; or relay a "
+                                        "BLOCKED line.")
     arguments.add_argument("--line", required=True, help="the FINISHED or BLOCKED line")
     arguments.add_argument("--project", default=".", help="a folder of the project (default: here)")
     args = arguments.parse_args()

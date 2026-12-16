@@ -24,6 +24,7 @@ PARTS = (
     ("land", "find_work", "the grant read"),
     ("land", "grant", "the grant read"),
     ("land", "check_held", "the grant read"),
+    ("land", "report_row", "the report row"),
     ("land", "unchecked_paths", "the no-check paths"),
     ("land", "covering", "the no-check paths"),
     ("land", "record", "the memory record"),
@@ -360,6 +361,17 @@ def land(kernel, tree, record, facts):
             if kernel.land.grant(trail, rows) is None:
                 raise Refusal(f"no grant on record in {work.trail}")
             kernel.land.check_held(trail, work, rows)
+            before = trail.read_bytes()
+            note, written = kernel.land.report_row(project, work, tree)
+            if written:
+                # A row checked in stays on the branch after a later refusal; a rerun keeps it.
+                # A row not checked in is taken out, or the rerun would find the tree pending.
+                try:
+                    project.vc.commit(project, tree, f"{work.name}: report row", [work.trail])
+                except kernel.refusals as refusal:
+                    if not isinstance(refusal, kernel.common.Recorded):
+                        trail.write_bytes(before)
+                    raise
             rules = kernel.land.unchecked_paths(project)
             heads, offered, design = before_check(tree, record, main_branch, memory,
                                                   functools.partial(kernel.land.covering, rules)
@@ -372,7 +384,7 @@ def land(kernel, tree, record, facts):
                 say(failed)
                 return 1
             try:
-                kernel.land.record(project, work, tree, f"cs:{landed}", check, design)
+                kernel.land.record(project, work, tree, f"cs:{landed}", check, design, note)
             except kernel.land.Landed as landed_only:
                 say(str(landed_only))
                 return 1

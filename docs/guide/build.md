@@ -35,7 +35,7 @@ When a build starts, and when it goes on after your ruling on its `BLOCKED`, it 
 - `FINISHED`, when the work is done by its landing rule. Under the local rule that means landed.
 - `BLOCKED`, with the path of a write-up saying why.
 
-The trail's last row records the same report, so the main session's tick still finds it if the message never arrived. [When things stop](stops.md) covers `BLOCKED`.
+The trail's last row records the same report, so the main session's tick still finds it if the message never arrived. Under the local rule the landing call writes a landed build's `FINISHED` row itself, in the tree that lands, so the message is only a speed-up. [When things stop](stops.md) covers `BLOCKED`.
 
 ## When a build finds locked text wrong
 

@@ -29,6 +29,7 @@ FIRST_TURN_SECONDS = 30
 UNKNOWN_COMMAND = "Unknown command"
 SYNTHETIC_MODEL = "<synthetic>"
 TRAIL_TOP = f"| {' | '.join(common.TRAIL_HEADER)} |\n|{'---|' * len(common.TRAIL_HEADER)}\n"
+RESTARTED = "Restarted at the human's request: wait for their next instruction."
 TREE_RULE = ("read a file outside this tree with the Read tool and never cd out of it: a cd into "
              "the main checkout keeps that directory, and Claude Code then refuses the session's "
              "later commands")
@@ -41,12 +42,24 @@ def skill_prompt(skill, name, trail):
             f"it, reading ${{CLAUDE_PLUGIN_ROOT}} there as {root}")
 
 
-def first_prompt(entry, name, trail, tree, rule=None, ending=None):
-    prompt = {"design": skill_prompt("system-design-doc", name, trail),
-              "requirements": skill_prompt("requirements", name, trail),
-              "explore": f"Explore {name}; trail {trail}"}[entry]
-    parts = [prompt] + ([TREE_RULE] if tree else []) + ([rule] if rule else [])
+def joined(head, tree, rule=None, ending=None):
+    parts = [head] + ([TREE_RULE] if tree else []) + ([rule] if rule else [])
     return "; ".join(parts + ([ending] if ending else []))
+
+
+def first_prompt(entry, name, trail, tree, rule=None, ending=None):
+    return joined({"design": skill_prompt("system-design-doc", name, trail),
+                   "requirements": skill_prompt("requirements", name, trail),
+                   "explore": f"Explore {name}; trail {trail}"}[entry], tree, rule, ending)
+
+
+def restart_prompt(project, work):
+    head = (f"Restarted at the human's request: work {work.name}, entry {work.entry}, trail "
+            f"{work.trail}; its earlier session could not be resumed, so read the trail, then wait "
+            f"for the human's next instruction")
+    return joined(head, project.vc is not None, project.vc.SESSION_RULE if project.vc else None,
+                  explore_ending(project, work.name, work.trail) if work.entry == "explore"
+                  else None)
 
 
 def explore_ending(project, name, trail):
@@ -194,7 +207,7 @@ def g0_arguments(found):
                        help="a new item's file, filed open and taken by the work")
 
 
-def preflight(project, name, trail, tree, branch):
+def preflight(project, name, trail, tree, branch, queue_landed=False):
     status = project.status_text()
     source = str(project.root / project.status_rel)
     common.current_works(status, source)
@@ -202,11 +215,30 @@ def preflight(project, name, trail, tree, branch):
     start, end = common.current_span(lines, source)
     if any(common.line_key(lines[index]) == name for index in range(start, end)):
         raise Refusal(f"{source} already has a line for {name}")
+    stands = False
     if project.vc:
-        project.vc.vacant(project, tree, branch)
+        stands = queue_landed and os.path.lexists(tree) and landed_tree(project, tree)
+        if not stands:
+            project.vc.vacant(project, tree, branch)
         project.vc.gate(project, [project.status_rel])
     if not (project.root / trail).is_file():
         raise Refusal(f"no trail at {(project.root / trail).as_posix()}")
+    return stands
+
+
+def landed_tree(project, tree):
+    # Such as a no-backlog design's tree, whose one piece takes the design's name.
+    found = next((listed for listed in project.vc.trees(project)
+                  if common.same_path(listed.path, tree)), None)
+    return found is not None and project.vc.keep_reason(project, found) is None
+
+
+def queue_behind(project, args, trail, tree):
+    with common.build_lock(ROLE, f"{ROLE} {args.name}"):
+        common.put(common.project_queue(project), project, args.name, ROLE,
+                   queue_call(args, trail))
+    raise common.Queued(f"the landed tree {tree.as_posix()} of the name still stands, and the "
+                        f"sweep removes it once the main session's tick has handled its work")
 
 
 SHORT_ID = re.compile(r"claude logs (\S+)")
@@ -530,7 +562,9 @@ def main():
             opening = open_g0(project, args, trail)
         with kept_open(project, opening, args.name, ROLE):
             with common.landing_lock(project, ROLE, f"start {args.name}"):
-                preflight(project, args.name, trail, tree, branch)
+                stands = preflight(project, args.name, trail, tree, branch, queue_landed=True)
+            if stands:
+                queue_behind(project, args, trail, tree)
             with common.build_place(project, args.name, ROLE, queue_call(args, trail),
                                     cap) as started:
                 if project.vc:

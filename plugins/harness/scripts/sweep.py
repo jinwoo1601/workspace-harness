@@ -1,4 +1,5 @@
 import argparse
+import functools
 import os
 import sys
 import time
@@ -13,12 +14,15 @@ RELEASE_WAIT = 30
 PROBE_SUFFIX = ".release-probe"
 
 
-def keep_reason(project, tree, open_branches, entries):
+def keep_reason(project, tree, open_branches, entries, held):
     if tree.branch is not None and tree.branch in open_branches:
         return "open in STATUS"
     reason = project.vc.keep_reason(project, tree)
     if reason is not None:
         return reason
+    owed = held().get(tree.path.name, ())
+    if owed:
+        return f"its design waits on the start call for {', '.join(owed)}"
     if entries is None:
         return "the session list is unavailable"
     return None
@@ -83,7 +87,9 @@ def sweep(project, quiet=False):
     open_branches = {value for work in common.current_works(project.status_text(), source)
                      for value in (work.name, work.branch) if value}
     entries = common.agents()
-    outcomes = [[tree, attempt(keep_reason, project, tree, open_branches, entries)]
+    import report  # report imports sweep
+    held = functools.lru_cache(maxsize=None)(lambda: report.held_designs(project))
+    outcomes = [[tree, attempt(keep_reason, project, tree, open_branches, entries, held)]
                 for tree in project.vc.trees(project)]
     landed = [outcome for outcome in outcomes if outcome[1] is None]
     reasons = removals(project, [tree for tree, _ in landed], entries, quiet)
