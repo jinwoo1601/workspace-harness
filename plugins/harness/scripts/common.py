@@ -11,7 +11,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 import traceback
 from pathlib import Path, PurePosixPath
@@ -35,9 +34,7 @@ HEAVY_HELD = "HARNESS_HEAVY_HELD"
 SELF_CAPPED = "self-capped:"
 BUILD_CAP = "HARNESS_BUILD_CAP"
 POLL_SECONDS = 0.5
-AGENTS_TIMEOUT = 8
 LAUNCH_TIMEOUT = 120
-STOP_TIMEOUT = 60
 PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 PROCESS_TERMINATE = 0x1
 TH32CS_SNAPPROCESS = 0x2
@@ -66,7 +63,6 @@ SYSTEMS = ("git", "plastic", "none")
 NATIVE = "native"
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 SESSION_FORM = f"not <model> or <model> <effort>, the effort one of {', '.join(EFFORTS)}"
-FINISHED_STATES = ("done", "failed", "stopped")
 
 SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 FULL_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
@@ -80,9 +76,19 @@ CELL_SPLIT = re.compile(r"(?<!\\)\|")
 SEPARATOR_CELL = re.compile(r":?-+:?")
 TRAIL = "trail.md"
 TRAIL_HEADER = ("ts", "phase", "decision", "why", "evidence", "result")
-WORK_FIELDS = ("entry", "kind", "branch", "tree", "trail", "session")
-PLACE_FIELDS = ("branch", "tree")
+STAGES = ("explore", "design", "requirements", "build")
+STATES = ("queued", "open", "building", "landed", "dropped")
+LIVE = ("queued", "open", "building")
+WORK_FIELDS = ("id", "stage", "state", "kind", "branch", "tree", "trail", "session")
+NONE_FIELDS = ("branch", "tree", "session")
+EXTRA_FIELDS = ("parent", "pr", "at", "after")
+SAID_FIELD = "said"
+WORK_ID = re.compile(r"w[0-9a-z]{6,12}")
+RECORD_START = re.compile(r"id \S+ · stage ")
+OLD_START = re.compile(r"entry (?:explore|design|requirements|build) · kind ")
 MODEL_FIELD = "model"
+CHROME_FIELD = "chrome"
+CHROME_ON = "on"
 LANDED_SUBJECT = "memory: {name} landed {change}"
 LANDED_FORM = re.compile(r"head \S+ · last landed \S+(?: \(\S+\))?(?:; |$)")
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
@@ -406,21 +412,36 @@ def open_project(start, slots, git_slots=()):
 @dataclasses.dataclass(frozen=True)
 class Work:
     name: str
-    entry: str | None = None
+    id: str | None = None
+    stage: str | None = None
+    state: str | None = None
     kind: str | None = None
     branch: str | None = None
     tree: str | None = None
     trail: str | None = None
     session: str | None = None
+    parent: str | None = None
+    pr: str | None = None
+    at: str | None = None
+    after: str | None = None
     model: str | None = None
+    chrome: bool = False
+    said: str | None = None
 
     @property
     def started(self):
-        return self.entry is not None
+        return self.id is not None
+
+    @property
+    def live(self):
+        return self.state in LIVE
 
     def text(self):
         text = " · ".join(f"{field} {getattr(self, field) or 'none'}" for field in WORK_FIELDS)
-        return f"{text} · {MODEL_FIELD} {self.model}" if self.model else text
+        text += "".join(f" · {field} {getattr(self, field)}"
+                        for field in (*EXTRA_FIELDS, MODEL_FIELD) if getattr(self, field))
+        text += f" · {CHROME_FIELD} {CHROME_ON}" if self.chrome else ""
+        return text + (f" · {SAID_FIELD} {' '.join(self.said.split())}" if self.said else "")
 
     def line(self):
         return f"- **`{self.name}`**: {self.text()}"
@@ -457,21 +478,47 @@ def parse_work(line):
         return None
     name = line_key(line)
     rest = line[match.end():].strip()
-    if not rest.startswith("entry "):
+    if OLD_START.match(rest):
+        raise ValueError("a 2.x started-work line (entry ...): the record migration call, "
+                         "migrate_records.py, gives it a record")
+    if not RECORD_START.match(rest):
         return Work(name)
+    rest, _, said = rest.partition(f" · {SAID_FIELD} ")
     segments = rest.split(" · ")
     pairs = [segment.partition(" ") for segment in segments[:len(WORK_FIELDS)]]
     if [pair[0] for pair in pairs] != list(WORK_FIELDS) or not all(pair[2] for pair in pairs):
-        raise ValueError("a started-work line holds entry, kind, branch, tree, trail and "
-                         "session, in that order")
-    values = {field: None if field in PLACE_FIELDS and value == "none" else value
+        raise ValueError(f"a work record holds {', '.join(WORK_FIELDS)}, in that order")
+    values = {field: None if field in NONE_FIELDS and value == "none" else value
               for field, _, value in pairs}
-    extra = segments[len(WORK_FIELDS):len(WORK_FIELDS) + 1]
-    field, _, model = extra[0].partition(" ") if extra else ("", "", "")
-    if field == MODEL_FIELD:
-        if session_words(model) is None:
-            raise ValueError(f"the model segment is {model!r}: {SESSION_FORM}")
-        values[MODEL_FIELD] = model
+    if WORK_ID.fullmatch(values["id"]) is None:
+        raise ValueError(f"the id {values['id']!r} is not w and 6 to 12 of a-z and 0-9")
+    for field, allowed in (("stage", STAGES), ("state", STATES)):
+        if values[field] not in allowed:
+            raise ValueError(f"the {field} {values[field]!r} is not one of {', '.join(allowed)}")
+    # A segment this plugin does not know is left alone, so a newer plugin's line still reads.
+    for field, _, value in (segment.partition(" ") for segment in segments[len(WORK_FIELDS):]):
+        if field in EXTRA_FIELDS and value:
+            values[field] = value
+        elif field == MODEL_FIELD:
+            if session_words(value) is None:
+                raise ValueError(f"the model segment is {value!r}: {SESSION_FORM}")
+            values[MODEL_FIELD] = value
+        elif field == CHROME_FIELD:
+            if value != CHROME_ON:
+                raise ValueError(f"the chrome segment is {value!r}: not {CHROME_ON}")
+            values[CHROME_FIELD] = True
+    if values.get("parent") is not None and WORK_ID.fullmatch(values["parent"]) is None:
+        raise ValueError(f"the parent {values['parent']!r} is not a work id")
+    if values.get("after") is not None and not all(
+            WORK_ID.fullmatch(wait) or SLUG.fullmatch(wait) for wait in values["after"].split(",")):
+        raise ValueError(f"the after {values['after']!r} is not work ids or names joined by "
+                         f"commas")
+    if said.strip():
+        values[SAID_FIELD] = said.strip()
+    if values["state"] in ("landed", "dropped") and not values.get("at"):
+        raise ValueError(f"a {values['state']} record holds at <change>")
+    if values["state"] == "dropped" and not values.get(SAID_FIELD):
+        raise ValueError("a dropped record ends in said <the human's words>")
     return Work(name, **values)
 
 
@@ -515,15 +562,32 @@ def set_updated(lines, today):
             lines[index] = f"updated: {today.isoformat()}"
 
 
-def change_current(text, key, line, today, source):
+def is_record(line):
+    match = ENTRY_KEY.match(line)
+    rest = line[match.end():].strip() if match else ""
+    return bool(RECORD_START.match(rest) or OLD_START.match(rest))
+
+
+def record_id(line):
+    try:
+        work = parse_work(line)
+    except ValueError:
+        return None
+    return work.id if work is not None else None
+
+
+def change_current(text, key, line, today, source, ident=None):
+    # A work record is found by its id; a free-text entry by its key, records left out.
     lines = text.split("\n")
     start, end = current_span(lines, source)
-    matches = [index for index in range(start, end) if line_key(lines[index]) == key]
+    matches = [index for index in range(start, end)
+               if (record_id(lines[index]) == ident if ident is not None
+                   else line_key(lines[index]) == key and not is_record(lines[index]))]
     if len(matches) > 1:
-        raise Refusal(f"{len(matches)} entries for {key} in ## Current of {source}")
+        raise Refusal(f"{len(matches)} entries for {ident or key} in ## Current of {source}")
     if line is None:
         if not matches:
-            raise Refusal(f"no entry for {key} in ## Current of {source}")
+            raise Refusal(f"no entry for {ident or key} in ## Current of {source}")
         stop = continuation_end(lines, matches[0], end)
         del lines[matches[0]:stop]
         if 0 < matches[0] < len(lines) and not lines[matches[0] - 1].strip() \
@@ -947,6 +1011,7 @@ class Waiting:
     project: str
     hash: str
     name: str
+    id: str
     role: str
     entry: str
     kind: str
@@ -955,10 +1020,11 @@ class Waiting:
     held: str | None = None
     caller: str | None = None
     model: str | None = None
+    chrome: str | None = None
 
     @property
     def key(self):
-        return f"{self.hash} {self.name}"
+        return f"{self.hash} {self.id}"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -994,12 +1060,8 @@ class Machine:
         return self.running(key) + self.ahead(key) < self.cap
 
 
-def build_key(project, name):
-    return f"{project.root_hash} {name}"
-
-
-def live_sessions(entries):
-    return {entry.get("sessionId") for entry in entries if entry.get("pid") is not None}
+def build_key(project, ident):
+    return f"{project.root_hash} {ident}"
 
 
 def waiting(raw):
@@ -1008,7 +1070,7 @@ def waiting(raw):
     fields = {field.name: raw.get(field.name) for field in dataclasses.fields(Waiting)}
     optional = {name: value if isinstance(value, str) else None
                 for name, value in ((name, fields.pop(name))
-                                    for name in ("held", "caller", MODEL_FIELD))}
+                                    for name in ("held", "caller", MODEL_FIELD, CHROME_FIELD))}
     if not all(isinstance(value, str) for value in fields.values()):
         return None
     return Waiting(**fields, **optional)
@@ -1019,9 +1081,13 @@ def read_queue():
 
 
 def write_queue(entries):
+    # An entry from before ids, another project's included, is the record migration's to rekey.
+    unread = [raw for raw in read_json(queue_store(), [])
+              if isinstance(raw, dict) and waiting(raw) is None]
     ordered = sorted(entries, key=lambda entry: entry.queued)
-    write_json(queue_store(), [{field: value for field, value in dataclasses.asdict(entry).items()
-                                if value is not None} for entry in ordered])
+    write_json(queue_store(), unread + [{field: value for field, value in
+                                         dataclasses.asdict(entry).items() if value is not None}
+                                        for entry in ordered])
     return ordered
 
 
@@ -1031,20 +1097,23 @@ def project_queue(project):
     if not old.exists():
         return entries
     keys = {entry.key for entry in entries}
+    unread = False
     for raw in read_json(old, []):
         found = waiting(dict(raw, project=project.root.as_posix(), hash=project.root_hash)) \
             if isinstance(raw, dict) else None
+        unread = unread or found is None
         if found and found.key not in keys:
             entries.append(found)
             keys.add(found.key)
     entries = write_queue(entries)
-    old.unlink(missing_ok=True)
+    # An entry from before ids is the record migration's to rekey, so its store stays.
+    if not unread:
+        old.unlink(missing_ok=True)
     return entries
 
 
 def holds_line(record):
-    # A record from before the STATUS path was kept counts, and so does a STATUS that exists but
-    # cannot be parsed; a missing STATUS holds no line.
+    # A STATUS that exists but cannot be parsed holds the build; a missing STATUS holds none.
     status = record.get("status") if isinstance(record, dict) else None
     if not isinstance(status, str):
         return True
@@ -1054,11 +1123,10 @@ def holds_line(record):
         works = current_works(read_text(status), status)
     except Refusal:
         return True
-    return any(work.name == record.get("name") for work in works)
+    return any(work.live and work.id == record.get("id") for work in works)
 
 
-def read_machine(project, sessions, cap):
-    live = None if sessions is None else frozenset(live_sessions(sessions))
+def read_machine(project, live, cap):
     builds = {key: record for key, record in read_json(builds_store(), {}).items()
               if holds_line(record)}
     return Machine(cap, builds, project_queue(project), read_json(mains_store(), {}), live)
@@ -1076,12 +1144,12 @@ def queued_why(machine, key):
             f"({BUILD_CAP})")
 
 
-def put(queue, project, name, role, call):
-    key = build_key(project, name)
+def put(queue, project, work, role, call):
+    key = build_key(project, work.id)
     kept = next((entry for entry in queue if entry.key == key), None)
     call = dict(call, caller=call.get("caller") or (kept.caller if kept else None))
-    fresh = Waiting(project=project.root.as_posix(), hash=project.root_hash, name=name, role=role,
-                    queued=kept.queued if kept else stamp_now(), **call)
+    fresh = Waiting(project=project.root.as_posix(), hash=project.root_hash, name=work.name,
+                    id=work.id, role=role, queued=kept.queued if kept else stamp_now(), **call)
     write_queue([fresh if entry.key == key else entry for entry in queue]
                 + ([] if kept else [fresh]))
 
@@ -1091,60 +1159,61 @@ def drop(queue, key):
         write_queue([entry for entry in queue if entry.key != key])
 
 
-def note_build(project, name, session):
+def note_build(project, work, session):
     builds = read_json(builds_store(), {})
-    builds[build_key(project, name)] = {"project": project.root.as_posix(), "name": name,
-                                        "session": session,
-                                        "status": (project.root / project.status_rel).as_posix()}
+    builds[build_key(project, work.id)] = {
+        "project": project.root.as_posix(), "name": work.name, "id": work.id, "session": session,
+        "status": (project.root / project.status_rel).as_posix()}
     write_json(builds_store(), builds)
 
 
-def queued_entry(project, name):
-    key = build_key(project, name)
+def queued_entry(project, ident):
+    key = build_key(project, ident)
     return next((entry for entry in read_queue() if entry.key == key), None)
 
 
-def took_place(project, name, session):
-    note_build(project, name, session)
-    drop(project_queue(project), build_key(project, name))
+def took_place(project, work, session):
+    note_build(project, work, session)
+    drop(project_queue(project), build_key(project, work.id))
 
 
 @contextlib.contextmanager
-def build_place(project, name, role, call, cap):
+def build_place(project, work, role, call, cap):
     started = []
     if cap is None:
         yield started.append
         for session in started:
-            with build_lock(role, f"{role} {name}"):
-                took_place(project, name, session)
+            with build_lock(role, f"{role} {work.name}"):
+                took_place(project, work, session)
         return
-    with build_lock(role, f"{role} {name}"):
-        machine = read_machine(project, agents(), cap)
-        why = queued_why(machine, build_key(project, name))
+    import sessions  # sessions imports common
+    with build_lock(role, f"{role} {work.name}"):
+        machine = read_machine(project, sessions.live_ids(sessions.listing()), cap)
+        why = queued_why(machine, build_key(project, work.id))
         if why:
-            put(machine.queue, project, name, role, call)
+            put(machine.queue, project, work, role, call)
             raise Queued(why)
         yield started.append
         for session in started:
-            took_place(project, name, session)
+            took_place(project, work, session)
 
 
-def note_session(project, name, session, role):
-    with build_lock(role, f"{role} {name}"):
-        note_build(project, name, session)
+def note_session(project, work, session, role):
+    with build_lock(role, f"{role} {work.name}"):
+        note_build(project, work, session)
 
 
-def dequeue(project, name, role):
-    with build_lock(role, f"{role} {name}"):
-        drop(project_queue(project), build_key(project, name))
+def dequeue(project, work, role):
+    with build_lock(role, f"{role} {work.name}"):
+        drop(project_queue(project), build_key(project, work.id))
 
 
-def mark_held(start, name, role, refusal):
+def mark_held(start, name, ident, role, refusal):
     try:
         root, _ = find_root(start)
     except Refusal:
         return
-    key = f"{hash_of(root)} {name}"
+    key = f"{hash_of(root)} {ident}"
     if all(entry.key != key for entry in read_queue()):
         return
     with build_lock(role, f"{role} {name}"):
@@ -1155,11 +1224,12 @@ def mark_held(start, name, role, refusal):
 
 
 @contextlib.contextmanager
-def held_on_refusal(start, name, role):
+def held_on_refusal(start, name, ident, role):
     try:
         yield
     except Refusal as refusal:
-        mark_held(start, name, role, str(refusal))
+        if ident is not None:
+            mark_held(start, name, ident, role, str(refusal))
         raise
 
 
@@ -1171,9 +1241,10 @@ def register_main(project, session, role):
 
 
 def queue_command(entry):
-    fields = ("name", "entry", "kind", "trail") + ((MODEL_FIELD,) if entry.model else ())
+    fields = ("name", "id", "entry", "kind", "trail") + ((MODEL_FIELD,) if entry.model else ())
+    chrome = [f"--{CHROME_FIELD}"] if entry.chrome == CHROME_ON else []
     return " ".join([entry.role] + [f"--{field} {shlex.quote(getattr(entry, field))}"
-                                    for field in fields])
+                                    for field in fields] + chrome)
 
 
 def lock_line(project):
@@ -1210,26 +1281,6 @@ def run_claude(args, cwd=None, timeout=LAUNCH_TIMEOUT):
         raise Refusal(f"claude {args[0]} timed out after {limit:g} s") from None
     except OSError:
         return None
-
-
-def stop_session(ident, cwd=None):
-    short = ident[:SHORT_ID] if FULL_ID.fullmatch(ident) else ident
-    try:
-        result = run_claude(["stop", short], cwd=cwd, timeout=STOP_TIMEOUT)
-    except Refusal:
-        return False
-    return result is not None and result.returncode == 0
-
-
-def stop_sessions(entries, cwd=None):
-    stopped = []
-    for entry in entries:
-        finished = (entry.get("state") or entry.get("status")) in FINISHED_STATES
-        if finished and entry.get("pid") is None:
-            continue
-        ident = str(entry.get("id") or entry.get("sessionId"))
-        stopped.append((ident, stop_session(ident, cwd)))
-    return stopped
 
 
 def process_gone(pid):
@@ -1372,31 +1423,3 @@ def end_processes(handles):
         if exit_code(api, handle) == STILL_ACTIVE and api.TerminateProcess(handle, 1):
             ended += 1
     return ended
-
-
-def agents():
-    argv = claude_argv()
-    if argv is None:
-        return None
-    with tempfile.TemporaryFile() as out:
-        try:
-            result = subprocess.run(argv + ["agents", "--json", "--all"], stdout=out,
-                                    stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                                    timeout=AGENTS_TIMEOUT)
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        if result.returncode:
-            return None
-        out.seek(0)
-        try:
-            entries = json.loads(out.read().decode("utf-8"))
-        except ValueError:
-            return None
-    if not isinstance(entries, list):
-        return None
-    return [entry for entry in entries if isinstance(entry, dict)]
-
-
-def sessions_at(entries, tree):
-    return [entry for entry in entries
-            if isinstance(entry.get("cwd"), str) and same_path(entry["cwd"], tree)]

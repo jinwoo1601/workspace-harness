@@ -1,7 +1,6 @@
 import functools
 import importlib
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -20,8 +19,8 @@ PARTS = (
     ("common", "landing_lock", "the landing lock"),
     ("common", "lander_lock", "the lander lock"),
     ("common", "check_slot", "the heavy-run cap"),
-    ("common", "trail_rows", "the grant read"),
     ("land", "find_work", "the grant read"),
+    ("land", "work_rows", "the grant read"),
     ("land", "grant", "the grant read"),
     ("land", "check_held", "the grant read"),
     ("land", "report_row", "the report row"),
@@ -52,16 +51,11 @@ class Kernel:
         self.refusals = (Refusal, refusal) if isinstance(refusal, type) else (Refusal,)
 
 
-def version_key(folder):
-    return tuple(int(number) for number in re.findall(r"\d+", folder.parent.name))
-
-
 def kernel_folder():
-    cached = sorted(ROOT.parent.parent.glob("harness/*/scripts"), key=version_key, reverse=True)
-    for folder in [ROOT.parent / "harness" / "scripts", *cached]:
-        if (folder / "common.py").is_file() and (folder / "land.py").is_file():
-            return folder
-    raise Refusal(ABSENT)
+    folder = plastic.kernel_folder(("common.py", "land.py"))
+    if folder is None:
+        raise Refusal(ABSENT)
+    return folder
 
 
 def say(text):
@@ -357,7 +351,7 @@ def land(kernel, tree, record, facts):
             trail = tree / work.trail
             if not trail.is_file():
                 raise Refusal(f"no trail at {trail}")
-            rows = kernel.common.trail_rows(trail)
+            rows = kernel.land.work_rows(trail, work)
             if kernel.land.grant(trail, rows) is None:
                 raise Refusal(f"no grant on record in {work.trail}")
             kernel.land.check_held(trail, work, rows)

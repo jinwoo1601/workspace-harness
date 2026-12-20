@@ -52,6 +52,7 @@ WRAPPERS = {
     "xargs": frozenset(("-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s")),
 }
 CHDIR = frozenset(("cd", "pushd", "chdir", "set-location", "sl", "push-location"))
+CHDIR_WORD = re.compile(r"(?<![\w.-])(?:" + "|".join(CHDIR) + r")(?![\w.-])", re.IGNORECASE)
 RUNNERS = {
     "bash": ("-c",), "sh": ("-c",), "zsh": ("-c",), "dash": ("-c",), "ksh": ("-c",),
     "powershell": ("-c", "-command", "-encodedcommand", "-ec", "-e"),
@@ -112,6 +113,10 @@ ASK_BRACES = (f"harness git guard: a brace expansion in this call is larger than
               f"{BRACED_LENGTH} characters in a word); confirm it.")
 ASK_MARKS = ("harness git guard: the call holds characters from U+E000 to U+E01F, which the guard "
              "uses as its own marks while it reads; confirm it.")
+STRAY = ("harness git guard: this command moves the shell into the main checkout ({path}). This "
+         "session works in its own tree ({tree}), and Claude Code refuses every later command run "
+         "from the main checkout, a cd back included, so the session could not recover; the call "
+         "is refused. Read a file there with the Read tool, and run commands from this tree.")
 NOT_CHECKED = "harness git guard: not checked ({why}); the call takes the normal permission flow"
 GIT_MISSING = "harness git guard: git not found; not checked"
 MARKED = re.compile(HOLE + r"(\d+)" + HOLE)
@@ -143,6 +148,7 @@ class Invocation:
 class Reading:
     invocations: tuple
     unread: tuple
+    moves: tuple = ()
 
 
 def to_path(text, base):
@@ -527,7 +533,7 @@ def read(command, bash, working, branches=None):
         command = command.replace("`\r\n", " ").replace("`\n", " ")
     branches = {} if branches is None else branches
     text, bodies = lift(drop_heredocs(command), bash)
-    found, unread, pending = [], [], list(range(len(bodies)))
+    found, unread, moves, pending = [], [], [], list(range(len(bodies)))
 
     def substitutions(indices, folder):
         for index in indices:
@@ -556,6 +562,8 @@ def read(command, bash, working, branches=None):
         if name in CHDIR:
             target = chdir_target(arguments)
             working = to_path(target, working) if target not in (None, "-") else None
+            if not scopes:
+                moves.append(working)
         elif name in RUNNERS:
             flags = RUNNERS[name]
             if (flags is None or any(word.lower() in flags for word in arguments)) \
@@ -566,7 +574,7 @@ def read(command, bash, working, branches=None):
             if invocation is not None:
                 found.append(on_branch(invocation, branches))
     substitutions(list(pending), None)
-    return Reading(tuple(found), tuple(unread))
+    return Reading(tuple(found), tuple(unread), tuple(moves))
 
 
 def git_dir(path):
@@ -842,6 +850,27 @@ def strongest(reading):
     return next((each for each in found if each[0] == "deny"), next(iter(found), None))
 
 
+def same_path(one, other):
+    return os.path.normcase(os.path.realpath(one)) == os.path.normcase(os.path.realpath(other))
+
+
+def stray(command, tool, start):
+    try:
+        moves = read(command, tool != "PowerShell", to_path(start, None)).moves
+    except (Unsure, Unreadable):
+        return None
+    targets = [move for move in moves if move is not None and os.path.isdir(move)]
+    project = hooklib.harness_project(start) if targets else None
+    if project is None or project.system != "git" or project.common_dir is None \
+            or same_path(project.place, project.root):
+        return None
+    for target in targets:
+        found = git_dir(target)
+        if found is not None and same_path(found, project.common_dir):
+            return hooklib.deny(STRAY.format(path=target, tree=project.place))
+    return None
+
+
 def main_thread(command, tool, start):
     try:
         found = strongest(read(command, tool != "PowerShell", to_path(start, None)))
@@ -862,15 +891,27 @@ def mains_of(project):
     return (named,) if named else DEFAULT_MAINS
 
 
+def refuses(text):
+    return text is not None and json.loads(text).get("hookSpecificOutput", {}).get(
+        "permissionDecision") == "deny"
+
+
 def decide(payload):
     tool = payload.get("tool_name")
     if tool not in GUARDED:
         return None
     tool_input = payload.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if not isinstance(command, str) or not GIT_WORD.search(command):
+    if not isinstance(command, str):
         return None
     start = hooklib.start_folder(payload)
+    found = git_decision(payload, tool, command, start) if GIT_WORD.search(command) else None
+    if refuses(found) or tool == "Monitor" or not CHDIR_WORD.search(command):
+        return found
+    return stray(command, tool, start) or found
+
+
+def git_decision(payload, tool, command, start):
     if not payload.get("agent_id"):
         return main_thread(command, tool, start)
     project = hooklib.harness_project(start)

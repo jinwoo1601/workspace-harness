@@ -203,31 +203,17 @@ def place(project, name, role):
 def vacant(project, tree, branch):
     if os.path.lexists(tree) or plastic.record_file(tree).exists():
         raise Refusal(f"the tree {tree.as_posix()} already exists")
-    if hooks.branch_exists(branch, project.root) and not spent(project, branch):
+    # Each landing is cut from a branch named for it, so no branch is ever taken again.
+    if hooks.branch_exists(branch, project.root):
         raise Refusal(f"the branch {branch} already exists")
-
-
-def spent(project, branch):
-    # The sweep keeps a landed branch, as Plastic cannot delete one holding changesets; such a
-    # branch is set aside so a later work can take its name.
-    return bool(changesets(project.root, branch)) and landed(project, branch)
-
-
-def set_aside(project, branch):
-    if not spent(project, branch):
-        raise Refusal(f"the branch {branch} already exists")
-    number = head_row(changesets(project.root, branch), branch)[0]
-    name = plastic.branch_name(branch)
-    aside = f"{name.rsplit('/', 1)[-1]}-landed-{number}"
-    plastic.cm(["branch", "rename", plastic.branch_spec(name), aside], cwd=project.root)
-    return f"the landed branch {name} set aside as {name.rsplit('/', 1)[0]}/{aside}"
 
 
 @kernel_refusal
 def cut(project, name, trail, tree, branch):
-    aside = set_aside(project, branch) if hooks.branch_exists(branch, project.root) else None
+    if hooks.branch_exists(branch, project.root):
+        raise Refusal(f"the branch {branch} already exists")
     here = plastic.where(project.root)
-    record = plastic.TreeRecord(main=str(project.root), workspace=f"{project.root.name}-{name}",
+    record = plastic.TreeRecord(main=str(project.root), workspace=f"{project.root.name}-{tree.name}",
                                 path=str(tree), branch=branch,
                                 parent=plastic.branch_name(here.branch),
                                 repository=here.repository)
@@ -237,7 +223,7 @@ def cut(project, name, trail, tree, branch):
         copy.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(project.root / trail, copy)
         check_in(tree, [copy], f"{name}: trail from G0")
-    return aside
+    return None
 
 
 def changesets(root, branch, spec=None):
@@ -475,7 +461,8 @@ def keep_reason(project, tree):
 
 
 @kernel_refusal
-def remove_tree(project, tree, retired=False):
+def remove_tree(project, tree, retired=False, keep_branch=True):
+    # A Plastic branch holding changesets can never be deleted, so every branch is kept.
     record = plastic.record_at(tree.path)
     if record is None:
         return "no tree record"
@@ -535,17 +522,13 @@ class MainView:
                 return None
             return copy.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n")
 
-    def folders(self, base):
-        folder = self.root / base
-        if not folder.is_dir():
-            return []
-        return sorted(path.name for path in folder.iterdir()
-                      if path.is_dir() and not self.absent(path))
+    def rels(self, base, name):
+        import report
+        return report.named_rels(self.root, base, name, self.absent)
 
     def trails(self, base):
-        import report
         found = []
-        for rel in (report.trail_of(base, name) for name in self.folders(base)):
+        for rel in self.rels(base, common.TRAIL):
             try:
                 text = self.text(rel)
             except Refusal:
@@ -561,22 +544,6 @@ class MainView:
 @kernel_refusal
 def view(project):
     return MainView(project)
-
-
-@kernel_refusal
-def landing(project, name, rel):
-    rows = changesets(project.root, project.main)
-    parents = {number: parent for number, parent, _ in rows}
-    found = head_row(rows, project.main)
-    number = found[0] if found else None
-    wanted = path_key(rel)
-    while number is not None and parents.get(number, "-1") != "-1":
-        parent = parents[number]
-        changed = plastic.changed_paths(project.root, parent, number)
-        if wanted in {path_key(path) for path in changed}:
-            return f"cs:{number}"
-        number = parent if parent in parents else None
-    return None
 
 
 def path_key(rel):
@@ -597,11 +564,10 @@ def landing_call():
 
 
 @kernel_refusal
-def contract(project, name, rule):
+def contract(project, branch, rule):
     if rule != "local":
         raise Refusal(f"Landing rule {rule} with System plastic: harness-plastic lands locally "
                       f"only")
-    _, branch = place(project, name, "launch")
     return {"grant": "plastic", "landing": "plastic", "branch": branch, "land": landing_call(),
             "cm_page": CM_PAGE}
 

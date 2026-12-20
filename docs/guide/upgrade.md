@@ -45,6 +45,14 @@ py "<installed plugin folder>/scripts/precommit.py" --install
 
 Installed from the copy instead, the hook names the copy's path, and the doctor at a session's start, which runs from the installed plugin, still calls it stale.
 
+A project upgraded from 2.0.x to 2.1.0 or later runs the record migration once, after the plugin update and before any other harness call, from its main checkout, while no landing runs. A project with nothing to migrate gets `migrate-records: no change: every work already has its record`:
+
+```sh
+py "<installed plugin folder>/scripts/migrate_records.py"
+```
+
+It gives each 2.x STATUS started line, each queued work and each landed work the main session has not yet handled a record with an id of its own, takes each item `taken <name>` under the id, and rekeys the machine's queue and build count by id. It infers each work's stage and state once: a work with a build contract beside its trail is a build, and a forge work whose trail ends in its pull request's report row carries that pull request. It rewrites no trail, refuses while a landing is under way, and a second run changes nothing. Until it runs, the harness's calls refuse the old lines and name it, and so does the doctor.
+
 **Left undone.** The doctor says the kernel copy differs from the plugin's page, with the `kernel` call as its fix. It says so only when the release changed the kernel page. Nothing reports a retired permission rule still in the project's settings. In a git project the doctor also says the pre-commit secret check is stale, with the install line as its fix.
 
 ## Check it

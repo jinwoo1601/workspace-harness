@@ -1,4 +1,5 @@
 import dataclasses
+import importlib
 import json
 import os
 import re
@@ -29,7 +30,6 @@ RECORD_SUFFIX = ".tree.json"
 RECORD_FIELDS = ("main", "workspace", "path", "branch", "parent", "repository")
 
 READ_SECONDS = 120
-AGENTS_SECONDS = 8
 HANDOFF_SUFFIX = ".handoff"
 HANDOFF_SECONDS = 300
 LONG_SECONDS = 1700
@@ -415,36 +415,38 @@ def take_handoff(folder):
     return fresh
 
 
-def claude_argv():
-    configured = os.environ.get("HARNESS_CLAUDE")
-    if configured:
-        return [sys.executable, configured] if configured.lower().endswith(".py") else [configured]
-    found = shutil.which("claude")
-    return [found] if found else None
+def version_key(folder):
+    return tuple(int(number) for number in re.findall(r"\d+", folder.parent.name))
+
+
+def kernel_folder(parts):
+    # The harness plugin beside this one, else the newest cached copy that holds every part.
+    root = Path(__file__).resolve().parent.parent
+    cached = sorted(root.parent.parent.glob("harness/*/scripts"), key=version_key, reverse=True)
+    return next((folder for folder in [root.parent / "harness" / "scripts", *cached]
+                 if all((folder / part).is_file() for part in parts)), None)
+
+
+def kernel_sessions():
+    folder = kernel_folder(("common.py", "project.py", "sessions.py"))
+    if folder is None:
+        return None
+    sys.dont_write_bytecode = True
+    if str(folder) not in sys.path:
+        sys.path.append(str(folder))
+    try:
+        return importlib.import_module("sessions")
+    except Exception:
+        return None
 
 
 def sessions_in(folder, asking=None):
-    argv = claude_argv()
-    if argv is None:
+    sessions = kernel_sessions()
+    entries = sessions.listing() if sessions is not None else None
+    if entries is None:
         return None
-    with tempfile.TemporaryFile() as out:
-        try:
-            result = subprocess.run(argv + ["agents", "--json", "--all"], stdout=out,
-                                    stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-                                    timeout=AGENTS_SECONDS)
-        except (OSError, subprocess.TimeoutExpired):
-            return None
-        out.seek(0)
-        try:
-            entries = json.loads(out.read().decode("utf-8"))
-        except ValueError:
-            return None
-    if result.returncode or not isinstance(entries, list):
-        return None
-    return [str(entry.get("id") or entry.get("sessionId")) for entry in entries
-            if isinstance(entry, dict) and entry.get("pid") is not None
-            and not (asking and entry.get("sessionId") == asking)
-            and isinstance(entry.get("cwd"), str) and inside(entry["cwd"], folder)]
+    return [session.short for session in sessions.in_place(entries, folder)
+            if session.live and session.ident != asking]
 
 
 def inside(path, folder):

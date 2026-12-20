@@ -10,7 +10,9 @@ from pathlib import Path, PurePosixPath
 
 import common
 import land
+import lifecycle
 import machine
+import sessions
 import start
 from common import Refusal
 
@@ -49,17 +51,6 @@ def folder_of(trail):
 
 def contract_rel(trail):
     return folder_of(trail) / CONTRACT
-
-
-def place_of(project, work):
-    if not project.vc:
-        return project.root
-    return Path(work.tree) if work.tree else None
-
-
-def is_build(project, work):
-    place = place_of(project, work)
-    return place is not None and bool(work.trail) and (place / contract_rel(work.trail)).is_file()
 
 
 def install_rank(project, entry):
@@ -148,10 +139,10 @@ def plugin_call(role):
     return common.script_call(PLUGIN / "scripts" / f"{role}.py")
 
 
-def ending_parts(project, name, trail, rule, address):
+def ending_parts(project, name, trail, rule, address, branch):
     folder = folder_of(trail)
     if project.vc:
-        side = project.vc.contract(project, name, rule)
+        side = project.vc.contract(project, branch, rule)
     else:
         side = {"grant": "none", "landing": rule, "branch": f"worktree-{name}",
                 "land": plugin_call("land")}
@@ -173,8 +164,9 @@ def ending_parts(project, name, trail, rule, address):
     return choices, values
 
 
-def contract_text(project, name, entry, kind, trail, rule, address):
-    choices, values = ending_parts(project, name, trail, rule, address)
+def contract_text(project, work, entry, trail, rule, address):
+    name, kind = work.name, work.kind
+    choices, values = ending_parts(project, name, trail, rule, address, work.branch)
     hold = project.facts.need(common.HOLD_LIST)
     choices.update(builder=kind, goal=entry, held="none" if hold.lower() == "none" else "list",
                    ending="build", address="none" if address is None else "session")
@@ -184,8 +176,9 @@ def contract_text(project, name, entry, kind, trail, rule, address):
     return fill(common.read_text(TEMPLATE), choices, values)
 
 
-def explore_ending(project, name, trail, address):
-    choices, values = ending_parts(project, name, trail, landing_rule(project), address)
+def explore_ending(project, name, trail, address, branch):
+    choices, values = ending_parts(project, name, trail, landing_rule(project), address, branch)
+    values["carry"] = plugin_call("lifecycle")
     return fill(common.read_text(TEMPLATE), dict(choices, ending="explore"), values,
                 "{{ending}}").rstrip("\n")
 
@@ -220,12 +213,15 @@ class Site:
     relock: tuple[common.TrailRow, common.TrailRow] | None = None
 
 
-def requirements_site(project, args, trail):
+def requirements_site(project, args, trail, work):
     source = str(project.root / project.status_rel)
-    work = next((work for work in start.status_works(project) if work.name == args.name), None)
-    if work is None:
-        raise Refusal(f"no ## Current line in {source} for {args.name}")
-    for field, value in (("entry", "requirements"), ("kind", args.kind), ("trail", str(trail))):
+    work = lifecycle.require(project, args.name)
+    # A build sent back for requirements relaunches from its building record, once checked_site
+    # finds a requirements lock newer than its launch row.
+    stage, state = ("build", "building") if (work.stage, work.state) == ("build", "building") \
+        else ("requirements", "open")
+    for field, value in (("stage", stage), ("state", state), ("kind", args.kind),
+                         ("trail", str(trail))):
         if getattr(work, field) != value:
             raise Refusal(f"{source}: the line for {args.name} has {field} "
                           f"{getattr(work, field) or 'none'}, not {value}")
@@ -240,13 +236,12 @@ def requirements_site(project, args, trail):
     return Site(work, tree, tree, tree, False)
 
 
-def build_site(project, args, trail):
-    tree, branch = project.vc.place(project, args.name, ROLE) if project.vc else (None, None)
-    start.preflight(project, args.name, trail, tree, branch)
+def build_site(project, args, trail, work):
+    tree, branch = start.place(project, work)
+    start.preflight(project, work, trail, tree, branch)
     if not project.vc:
-        work = common.Work(args.name, "build", args.kind, None, None, str(trail))
         return Site(work, project.root, project.root, None, False)
-    work = common.Work(args.name, "build", args.kind, branch, tree.as_posix(), str(trail))
+    work = dataclasses.replace(work, branch=branch, tree=tree.as_posix())
     return Site(work, project.root, tree, tree, True)
 
 
@@ -288,15 +283,17 @@ def relock(trail_path, rows):
     return None if lock is None else (launches[-1], lock)
 
 
-def checked_site(project, args, trail):
-    site = SITES[args.entry](project, args, trail)
+def checked_site(project, args, trail, work):
+    site = SITES[args.entry](project, args, trail, work)
     path = site.source / trail
-    rows = common.trail_rows(path)
+    rows = lifecycle.rows(path, site.work.id)
     if land.grant(path, rows, building=True) is None:
         raise Refusal(f"no grant on record in {trail}: no G1 row with {folder_of(trail)}/"
                       f"requirements.md locked, no G0 build row")
     existing = site.source / contract_rel(trail)
-    if existing.exists():
+    # An earlier work of the name leaves its contract on the main branch: only this work's own
+    # launch row makes it this work's.
+    if existing.exists() and any(launch_row(row) for row in rows):
         found = relock(path, rows) if args.entry == "requirements" else None
         if found is None:
             raise Refusal(f"{existing.as_posix()} exists: {args.name} was launched; revive restarts "
@@ -311,31 +308,37 @@ def checked_site(project, args, trail):
     return site
 
 
-def launch_in(project, args, trail, rule, cap):
+def launch_in(project, args, trail, rule, cap, held):
+    if args.entry == "requirements":
+        held["work"] = lifecycle.require(project, args.name)
+        return launch_opened(project, args, trail, rule, cap, (), held["work"])
     with common.landing_lock(project, ROLE, f"launch {args.name}"):
-        opening = start.open_g0(project, args, trail)
-    with start.kept_open(project, opening, args.name, ROLE):
-        return launch_opened(project, args, trail, rule, cap, opening.edits)
+        work, opening = start.open_g0(project, args, trail)
+    held["work"] = work
+    with start.kept_open(project, opening, work, ROLE):
+        return launch_opened(project, args, trail, rule, cap, opening.edits, work)
 
 
-def launch_opened(project, args, trail, rule, cap, edits):
+def launch_opened(project, args, trail, rule, cap, edits, work):
     with common.landing_lock(project, ROLE, f"launch {args.name}"):
-        site = checked_site(project, args, trail)
+        site = checked_site(project, args, trail, work)
         works = start.status_works(project)
     model = args.model or site.work.model
-    options = start.session_options(project, model)
+    chrome = args.chrome or site.work.chrome
+    options = start.session_options(project, model, chrome)
     prompt = first_prompt(project, args.kind, trail)
     main = start.main_session(project, works)
-    address = main["name"] if main else None
-    text = contract_text(project, args.name, args.entry, args.kind, trail, rule, address)
+    address = main.name if main else None
+    text = contract_text(project, site.work, args.entry, trail, rule, address)
     caller = calling_work_session(site.work)
-    queued = common.queued_entry(project, args.name)
+    queued = common.queued_entry(project, site.work.id)
     # A queued launch keeps the work session that called it, so the retry stops that session.
     if caller is None and queued is not None and queued.caller \
-            and queued.caller == site.work.session and live(queued.caller):
+            and queued.caller == site.work.session \
+            and sessions.of(sessions.listing() or [], queued.caller).live:
         caller = queued.caller
-    call = dict(start.queue_call(args, trail), caller=caller, model=model)
-    with common.build_place(project, args.name, ROLE, call, cap) as started:
+    call = dict(start.queue_call(args, trail, model, chrome), caller=caller)
+    with common.build_place(project, site.work, ROLE, call, cap) as started:
         back = undoer(project, site, trail)
         try:
             if site.cut:
@@ -361,8 +364,9 @@ def launch_opened(project, args, trail, rule, cap, edits):
                 project.vc.commit(project, site.tree, f"{args.name}: build contract and launch",
                                   [contract, trail])
             session = start.launch(project, args.name, prompt, site.tree, options)
-            start.record(project, dataclasses.replace(site.work, session=session, model=model),
-                         session, ROLE, edits)
+            start.record(project, lifecycle.move(site.work, "launch", stage="build",
+                                                 state="building", session=session, model=model,
+                                                 chrome=chrome), session, ROLE, edits)
         except BaseException:
             back()
             raise
@@ -378,15 +382,10 @@ def calling_work_session(work):
     return caller if caller and caller == work.session else None
 
 
-def live(session):
-    return any(entry.get("sessionId") == session and entry.get("pid") is not None
-               for entry in common.agents() or [])
-
-
 def stop_caller(project, caller):
-    if not common.stop_session(caller, project.root):
+    if not sessions.stop(caller, project.root):
         common.say(ROLE, f"the session that called launch, {caller}, could not be stopped: "
-                         f"claude stop {caller[:common.SHORT_ID]} stops it")
+                         f"claude stop {sessions.short_of(caller)} stops it")
 
 
 def parser():
@@ -398,7 +397,9 @@ def parser():
     found.add_argument("--kind", required=True, choices=start.KINDS)
     found.add_argument("--trail", required=True, help="the trail, relative to the project root")
     found.add_argument("--project", default=".", help="a folder of the project (default: here)")
-    start.model_argument(found)
+    found.add_argument("--id", help="the id of the queued record to launch, as the main "
+                       "session's tick gives it")
+    start.session_arguments(found)
     start.g0_arguments(found)
     return found
 
@@ -412,7 +413,7 @@ def main():
                       "runs on a work start opened")
     if common.SLUG.fullmatch(args.name) is None:
         raise Refusal(f"name {args.name}: not a slug (lower-case words joined by -)")
-    with common.held_on_refusal(args.project, args.name, ROLE):
+    with common.held_on_refusal(args.project, args.name, args.id, ROLE):
         project = common.open_project(args.project, SLOTS, GIT_SLOTS)
         if project.vc:
             project.vc.place(project, args.name, ROLE)
@@ -426,7 +427,7 @@ def main():
         cap = common.build_cap()
     with common.name_lock(project, args.name, ROLE, f"launch {args.name}"), \
             start.queueing(project, ROLE, args) as held:
-        site, session, caller = launch_in(project, args, trail, rule, cap)
+        site, session, caller = launch_in(project, args, trail, rule, cap, held)
     if held["queued"]:
         return 0
     common.say(ROLE, f"session {session}")

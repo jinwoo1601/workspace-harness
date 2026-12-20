@@ -17,7 +17,7 @@ How the builder plans, reviews and verifies is its own business, inside the cont
 
 ## The launch
 
-The `launch` call starts the build as a background Claude Code session in the work's tree, or in the project folder where there is no version control, in auto permission mode, with the model and effort from the project's `Build session` line, unless the work names its own. It records the launch in the trail and on the work's STATUS line. From then on the build session owns the tree. Once the build session's first turn has run, a launch called from the work's own requirements session stops that session, as its last step, so it does not sit idle until the landing. When that launch queued at the build cap, its `queued` line names the main session where a named one is live, and the requirements session sends the line there so the main session's tick watches the queue. The queue keeps the requirements session, and the later start of the work, usually by the main session, stops it the same way. A launch that the requirements session did not call, from the main session or by hand, stops no session.
+The `launch` call starts the build as a background Claude Code session in the work's tree, or in the project folder where there is no version control, in auto permission mode, with the model and effort from the project's `Build session` line, unless the work names its own, and with Claude in Chrome where the work was given `--chrome`. It records the launch in the trail and on the work's record, which moves to stage `build` and state `building` in the same tree. From then on the build session owns the tree. Once the build session's first turn has run, a launch called from the work's own requirements session stops that session, as its last step, so it does not sit idle until the landing. When that launch queued at the build cap, its `queued` line names the main session where a named one is live, and the requirements session sends the line there so the main session's tick watches the queue. The queue keeps the requirements session, and the later start of the work, usually by the main session, stops it the same way. A launch that the requirements session did not call, from the main session or by hand, stops no session.
 
 When Claude Code compacts a long session, the re-supply hook lists the files to read again before going on (see [Hooks and the doctor](hooks.md)). The harness-refactor design's section on continuity explains why a build has one session and no handoffs.
 
@@ -35,7 +35,7 @@ When a build starts, and when it goes on after your ruling on its `BLOCKED`, it 
 - `FINISHED`, when the work is done by its landing rule. Under the local rule that means landed.
 - `BLOCKED`, with the path of a write-up saying why.
 
-The trail's last row records the same report, so the main session's tick still finds it if the message never arrived. Under the local rule the landing call writes a landed build's `FINISHED` row itself, in the tree that lands, so the message is only a speed-up. [When things stop](stops.md) covers `BLOCKED`.
+The trail's last row records the same report. Under the local rule the landing call marks a landed build's record landed and writes its `FINISHED` row itself, in the tree that lands, so the main session's tick closes the build even if the message never arrived, and the message is only a speed-up. [When things stop](stops.md) covers `BLOCKED`.
 
 ## When a build finds locked text wrong
 

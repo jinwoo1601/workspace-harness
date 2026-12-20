@@ -279,12 +279,12 @@ def retire_reason(tree):
     return None
 
 
-def remove_tree(project, tree, retired=False):
+def remove_tree(project, tree, retired=False, keep_branch=False):
     reason = retire_reason(tree) if retired else None
     if reason is not None:
         return reason
     reason = remove_folder(project, tree)
-    if reason is None and tree.branch == f"worktree-{tree.path.name}" \
+    if reason is None and not keep_branch and tree.branch == f"worktree-{tree.path.name}" \
             and common.is_ancestor(project.root, f"{HEADS}{tree.branch}", project.main):
         common.run_git(project.root, "branch", "-D", tree.branch)
     return reason
@@ -320,18 +320,6 @@ def spend_handoff(project, tree):
 def view(project):
     import report
     return report.GitView(project.root, f"{HEADS}{project.main}", project.main)
-
-
-def landing(project, name, rel):
-    # A landing merges main into the branch and fast-forwards main, so no commit shows which one
-    # main moved to; land's memory commit names it.
-    prefix = common.LANDED_SUBJECT.format(name=name, change="")
-    subject = re.compile(re.escape(prefix) + f"({CHANGE})")
-    subjects = common.git(project.root, "log", "--format=%s", "--fixed-strings",
-                          f"--grep={prefix}", f"{HEADS}{project.main}")
-    found = next((match[1] for match in map(subject.fullmatch, subjects.splitlines()) if match),
-                 None)
-    return common.commit_of(project.root, found) if found else None
 
 
 def on_main(project, change):
@@ -422,8 +410,8 @@ def landing_call():
     return common.script_call(PLUGIN / "scripts" / "land.py")
 
 
-def contract(project, name, rule):
-    return {"grant": "git", "landing": rule, "branch": f"worktree-{name}", "land": landing_call()}
+def contract(project, branch, rule):
+    return {"grant": "git", "landing": rule, "branch": branch, "land": landing_call()}
 
 
 def memory_trees(root, facts):

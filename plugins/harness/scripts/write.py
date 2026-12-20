@@ -137,7 +137,8 @@ def status_keys(text, name, source):
     start, end = common.current_span(lines, source)
     keys, key = [], None
     for line in lines[start:end]:
-        key = common.line_key(line) or key
+        if common.ENTRY_KEY.match(line):
+            key = None if common.is_record(line) else common.line_key(line)
         if key is not None and key not in keys and names(common.without_landed(line), name):
             keys.append(key)
     return keys
@@ -214,6 +215,9 @@ def entry_edit(draft, edit):
     check_key(key)
     if "\n" in text or not text.strip():
         raise Refusal(f"--entry {key}: the text is not one line")
+    if common.is_record(f"- **`{key}`**: {text.strip()}"):
+        raise Refusal(f"--entry {key}: the text is a work record's, and only the lifecycle "
+                      f"module writes a record")
     rel, status = draft.status()
     line = f"- **`{key}`**: {text.strip()}"
     draft.put(rel, common.change_current(status, key, line, draft.today, draft.shown(rel)))
@@ -224,6 +228,12 @@ def remove_entry_edit(draft, edit):
     check_key(key)
     rel, status = draft.status()
     draft.put(rel, common.change_current(status, key, None, draft.today, draft.shown(rel)))
+
+
+def record_edit(draft, edit):
+    ident, line = edit.values
+    rel, status = draft.status()
+    draft.put(rel, common.change_current(status, None, line, draft.today, draft.shown(rel), ident))
 
 
 def landed_edit(draft, edit):
@@ -292,6 +302,17 @@ def open_item(draft, edit):
         draft.put(rel, set_status(text, "open"))
 
 
+def close_taken(draft, edit):
+    # The close of a work closes the items it took, whatever STATUS free text says of them.
+    slug, outcome = edit.values
+    rel, text, _ = stored_item(draft, slug)
+    if draft.entry is None:
+        raise Refusal(f"close of {slug}: no note before it")
+    draft.put(draft.note_rel, close_into(draft.read(draft.note_rel), draft.entry, slug, outcome,
+                                         text))
+    draft.put(rel, None)
+
+
 def close_item(draft, edit):
     slug, outcome = edit.values
     rel, text, _ = stored_item(draft, slug)
@@ -323,7 +344,7 @@ def status_edit(draft, edit):
 
 
 HANDLERS = {**{kind: handler for kind, (_, handler) in EDITS.items()}, "status": status_edit,
-            "landed": landed_edit}
+            "landed": landed_edit, "record": record_edit, "close-taken": close_taken}
 
 
 def plan(project, edits, day, today):

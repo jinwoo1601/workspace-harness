@@ -5,6 +5,7 @@ from pathlib import Path
 
 import common
 import launch
+import lifecycle
 
 PLUGIN = Path(__file__).resolve().parents[1]
 MARK = "Base directory for this skill: "
@@ -73,17 +74,14 @@ def main_reads(project, work, place, payload):
 READS = {"build": build_reads, "front": front_reads, "main": main_reads}
 
 
-def session_work(works, session, cwd):
-    started = [work for work in works if work.started and work.trail]
-    found = next((work for work in started if session and work.session == session), None)
-    if found is not None:
-        return found
-    return next((work for work in started if work.tree and common.same_path(work.tree, cwd)), None)
+def session_work(works, session):
+    return next((work for work in works if work.started and work.trail and session
+                 and work.session == session), None)
 
 
 def kind_of(project, work, cwd):
     if work is not None:
-        return "build" if launch.is_build(project, work) else "front"
+        return "build" if work.stage == "build" else "front"
     return "main" if common.same_path(cwd, project.root) else None
 
 
@@ -92,12 +90,12 @@ def compose(payload):
         return None
     cwd = payload["cwd"]
     project = common.open_project(cwd, (common.SYSTEM, common.MEMORY))
-    works = common.current_works(project.status_text(), str(project.root / project.status_rel))
-    work = session_work(works, payload.get("session_id"), cwd)
+    works = [work for work in lifecycle.records(project) if work.live]
+    work = session_work(works, payload.get("session_id"))
     kind = kind_of(project, work, cwd)
     if kind is None:
         return None
-    place = launch.place_of(project, work) if work is not None else project.root
+    place = lifecycle.place_of(project, work) if work is not None else project.root
     reads = READS[kind](project, work, place, payload)
     return "\n".join([OPENING] + [f"- {label}: {value}" for label, value in reads]) + "\n"
 

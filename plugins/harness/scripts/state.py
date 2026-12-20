@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 
 import common
+import lifecycle
+import sessions
 from common import Refusal
 from project import SETTINGS_REL, enabled_domains, find_marketplace, load_json
 
@@ -39,20 +41,17 @@ def trail_part(project, work):
         return "trail none"
     base = Path(work.tree) if work.tree and Path(work.tree).is_dir() else project.root
     path = base / work.trail
-    rows = common.trail_rows(path) if path.is_file() else []
+    try:
+        rows = common.trail_rows(path) if path.is_file() else []
+    except Refusal as refusal:
+        return f"trail unread: {refusal}"
     return f"trail {rows[-1].phase} {rows[-1].ts}" if rows else "trail none"
 
 
-def session_part(entries, session, tree):
+def session_part(entries, session):
     if entries is None:
         return "session unknown"
-    found = [entry for entry in entries if session and entry.get("sessionId") == session]
-    if not found and tree:
-        found = common.sessions_at(entries, tree)
-    if not found:
-        return "session none found"
-    entry = found[-1]
-    return f"session {entry.get('state') or entry.get('status') or 'unknown'}"
+    return f"session {sessions.of(entries, session).condition}" if session else "session none"
 
 
 def landed_part(project, branch):
@@ -60,11 +59,21 @@ def landed_part(project, branch):
     return f"landed {'yes' if landed else 'no'}"
 
 
+def record_part(project, work):
+    try:
+        conditions = lifecycle.conditions(project, work)
+    except Refusal as refusal:
+        conditions = (f"unread: {refusal}",)
+    return " · ".join([f"id {work.id}", f"stage {work.stage}", f"state {work.state}"]
+                      + ([f"pr {work.pr}"] if work.pr else []) + ([f"at {work.at}"] if work.at else [])
+                      + [f"condition {', '.join(conditions) or 'none'}"])
+
+
 def line(name, branch, tree, project, entries, session, trail):
     first = [name, f"branch {branch or 'none'}", f"tree {tree or 'none'}"]
     try:
         stable, shown = head_part(project, branch) if project.vc else ("head none", "head none")
-        rest = [trail, session_part(entries, session, tree), landed_part(project, branch)]
+        rest = [trail, session_part(entries, session), landed_part(project, branch)]
     except Refusal as refusal:
         text = " · ".join(first + [f"unread: {refusal}"])
         return text, text
@@ -91,13 +100,13 @@ def queue_marks(project, entries):
     except Refusal as refusal:
         cap, bad_cap = None, str(refusal)
     with common.build_lock(ROLE, f"{ROLE} queue"):
-        machine = common.read_machine(project, entries, cap)
+        machine = common.read_machine(project, sessions.live_ids(entries), cap)
     return [(entry, mark(machine, entry, bad_cap)) for entry in machine.queue
             if entry.hash == project.root_hash]
 
 
 def start_queued(project):
-    for entry, found in queue_marks(project, common.agents()):
+    for entry, found in queue_marks(project, sessions.listing()):
         if not found.startswith("launchable") or entry.role not in QUEUE_ROLES:
             continue
         argv = [sys.executable, str(Path(__file__).with_name(f"{entry.role}.py")), "--project",
@@ -124,7 +133,7 @@ def untracked_trails(project):
                             "--", base or ".")
         prefix = f"{base}/" if base else ""
         found += [rel for rel in listed.split("\0") if rel.startswith(prefix)
-                  and rel[len(prefix):].count("/") == 1 and rel.endswith(f"/{common.TRAIL}")]
+                  and rel[len(prefix):].count("/") >= 1 and rel.endswith(f"/{common.TRAIL}")]
     return sorted(set(found))
 
 
@@ -182,7 +191,7 @@ def domain_lines(project):
 def read_lines(project):
     source = str(project.root / project.status_rel)
     works = common.current_works(project.status_text(), source)
-    entries = common.agents()
+    entries = sessions.listing()
     lines = []
     named = set()
     for work in works:
@@ -191,9 +200,9 @@ def read_lines(project):
             lines.append((f"work {work.name}", text, text))
             continue
         named.add(work.branch)
-        stable, shown = line(work.name, work.branch, work.tree, project, entries, work.session,
-                             trail_part(project, work))
-        lines.append((f"work {work.name}", stable, shown))
+        stable, shown = line(f"{work.name} · {record_part(project, work)}", work.branch,
+                             work.tree, project, entries, work.session, trail_part(project, work))
+        lines.append((f"work {work.name} {work.id}", stable, shown))
     if project.vc:
         for tree in project.vc.trees(project):
             if tree.branch is not None and tree.branch in named:

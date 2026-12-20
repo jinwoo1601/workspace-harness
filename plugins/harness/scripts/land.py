@@ -9,6 +9,8 @@ import sys
 from pathlib import Path, PurePosixPath
 
 import common
+import lifecycle
+import report
 import write
 from common import Refusal
 
@@ -31,14 +33,11 @@ class Landed(Exception):
 
 
 def find_work(project, branch):
-    source = str(project.root / project.status_rel)
-    works = [work for work in common.current_works(project.status_text(), source)
-             if work.branch == branch]
-    if not works:
-        raise Refusal(f"no ## Current line in {source} names the branch {branch}")
-    if len(works) > 1:
-        raise Refusal(f"{len(works)} ## Current lines in {source} name the branch {branch}")
-    return works[0]
+    return lifecycle.by_branch(project, branch)
+
+
+def work_rows(trail_path, work):
+    return lifecycle.rows(trail_path, work.id)
 
 
 def locked(doc):
@@ -49,7 +48,8 @@ def grant(trail_path, rows, building=False):
     docs = LOCKED_DOCS[:1] if building else LOCKED_DOCS
     for row in rows:
         entry = ENTRY_WORD.search(row.decision)
-        if (row.phase == "G0" and entry and entry[1] == "build"
+        # The start call's own row, given no words, names no human's grant.
+        if (row.phase == "G0" and entry and entry[1] == "build" and row.why != lifecycle.NO_WORDS
                 or row.phase == "G1" and any(locked(trail_path.parent / name) for name in docs)
                 or row.phase == "G2" and not building):
             return row
@@ -212,7 +212,6 @@ def landing_note(work):
 
 
 def report_row(project, work, tree):
-    import report  # report imports launch, which imports land
     trail = tree / work.trail
     rows = common.trail_rows(trail)
     kept = report.LOCAL_ROW.fullmatch(report.decision_line(rows[-1])) \
@@ -222,9 +221,8 @@ def report_row(project, work, tree):
     folder = PurePosixPath(work.trail).parent
     note = next((rel for rel in (landing_note(work), folder / "design.md")
                  if (tree / rel).is_file()), PurePosixPath(work.trail)).as_posix()
-    evidence = report.landing_evidence(project, work, tree) if work.entry == "design" else note
     common.append_row(trail, "report", report.local_key(work.name, note),
-                      "the landing call records the landing", evidence, "landed")
+                      "the landing call records the landing", note, "landed")
     return note, True
 
 
@@ -248,16 +246,15 @@ def note_text(project, work, tree, landed, check, design, today):
 
 
 def record(project, work, tree, landed, check, design, note):
-    import report  # report imports launch, which imports land
     today = datetime.date.today()
-    edits = [write.Edit("remove-entry", (work.name,)),
-             write.Edit("landed", (project.vc.short(landed), work.name, None)),
+    edits = [write.Edit("landed", (project.vc.short(landed), work.name, None)),
              write.Edit("note", (), note_text(project, work, tree, landed, check, design, today),
                         "the landing's note entry")]
     try:
-        write.apply(project, edits, common.LANDED_SUBJECT.format(
-            name=work.name, change=project.vc.short(landed)), today)
-        report.forget(project, work.name, note, ROLE)
+        lifecycle.put(project, [lifecycle.move(work, "land", state="landed",
+                                               at=project.vc.short(landed))],
+                      common.LANDED_SUBJECT.format(name=work.name,
+                                                   change=project.vc.short(landed)), edits, today)
     except Refusal as refusal:
         raise Landed(f"landed {project.vc.short(landed)} on {project.main}, but its memory was "
                      f"not written: {refusal}") from None
@@ -303,7 +300,7 @@ def main():
             trail_path = tree / work.trail
             if not trail_path.is_file():
                 raise Refusal(f"no trail at {trail_path.as_posix()}")
-            rows = common.trail_rows(trail_path)
+            rows = work_rows(trail_path, work)
             if grant(trail_path, rows) is None:
                 raise Refusal(f"no grant on record in {work.trail}: no G1 row with a locked doc, "
                               f"no G0 build row, no G2 row")

@@ -1,10 +1,11 @@
 import argparse
-import functools
 import os
 import sys
 import time
 
 import common
+import lifecycle
+import sessions
 from common import Refusal
 
 ROLE = "sweep"
@@ -14,15 +15,14 @@ RELEASE_WAIT = 30
 PROBE_SUFFIX = ".release-probe"
 
 
-def keep_reason(project, tree, open_branches, entries, held):
+def keep_reason(project, tree, open_branches, closing, entries):
     if tree.branch is not None and tree.branch in open_branches:
         return "open in STATUS"
+    if tree.branch is not None and tree.branch in closing:
+        return "its work is landed or dropped, and its close removes it"
     reason = project.vc.keep_reason(project, tree)
     if reason is not None:
         return reason
-    owed = held().get(tree.path.name, ())
-    if owed:
-        return f"its design waits on the start call for {', '.join(owed)}"
     if entries is None:
         return "the session list is unavailable"
     return None
@@ -30,17 +30,13 @@ def keep_reason(project, tree, open_branches, entries, held):
 
 def stop_sessions(tree, entries, quiet=False):
     shown = tree.path.as_posix()
-    for entry in common.sessions_at(entries, tree.path):
-        with common.descendants(entry.get("pid"), entry.get("startedAt")) as children:
-            for ident, stopped in common.stop_sessions([entry]):
-                if not stopped:
-                    common.say(ROLE, f"could not stop session {ident} in {shown}")
-                    continue
-                ended = common.end_processes(children)
-                left = f" and ended {ended} process{'es' if ended > 1 else ''} it left" \
-                    if ended else ""
-                if not quiet:
-                    common.say(ROLE, f"stopped session {ident} in {shown}{left}")
+    for session in sessions.in_place(entries, tree.path):
+        if not session.live:
+            continue
+        if not sessions.stop(session.ident):
+            common.say(ROLE, f"could not stop session {session.short} in {shown}")
+        elif not quiet:
+            common.say(ROLE, f"stopped session {session.short} in {shown}")
 
 
 def released(path):
@@ -68,12 +64,12 @@ def attempt(step, *args):
         return str(refusal)
 
 
-def removals(project, trees, entries, quiet=False, retired=False):
+def removals(project, trees, entries, quiet=False, retired=False, keep_branch=False):
     for tree in trees:
         stop_sessions(tree, entries, quiet)
     wait = float(os.environ.get("HARNESS_RELEASE_WAIT") or RELEASE_WAIT)
     deadline = time.monotonic() + wait
-    return [attempt(project.vc.remove_tree, project, tree, retired)
+    return [attempt(project.vc.remove_tree, project, tree, retired, keep_branch)
             if not tree.path.exists() or released_by(tree.path, deadline)
             else f"still in use after a {wait:g} s wait for its release" for tree in trees]
 
@@ -83,13 +79,14 @@ def sweep(project, quiet=False):
         if not quiet:
             common.say(ROLE, "removed 0, kept 0")
         return
-    source = str(project.root / project.status_rel)
-    open_branches = {value for work in common.current_works(project.status_text(), source)
+    # A free-text line still keeps a tree it names, such as one another tool cut; a record that
+    # waits for its close keeps its tree for that close, the one path that removes it.
+    works = common.current_works(project.status_text(), str(project.root / project.status_rel))
+    open_branches = {value for work in works if not work.started or work.live
                      for value in (work.name, work.branch) if value}
-    entries = common.agents()
-    import report  # report imports sweep
-    held = functools.lru_cache(maxsize=None)(lambda: report.held_designs(project))
-    outcomes = [[tree, attempt(keep_reason, project, tree, open_branches, entries, held)]
+    closing = {work.branch for work in works if work.state in lifecycle.TERMINAL and work.branch}
+    entries = sessions.listing()
+    outcomes = [[tree, attempt(keep_reason, project, tree, open_branches, closing, entries)]
                 for tree in project.vc.trees(project)]
     landed = [outcome for outcome in outcomes if outcome[1] is None]
     reasons = removals(project, [tree for tree, _ in landed], entries, quiet)
@@ -107,12 +104,22 @@ def sweep(project, quiet=False):
 
 def retire(project, name):
     source = str(project.root / project.status_rel)
-    works = common.current_works(project.status_text(), source)
+    works = [work for work in common.current_works(project.status_text(), source)
+             if not work.started or work.live]
     open_names = {value for work in works for value in (work.name, work.branch) if value}
+    open_trees = [work.tree for work in works if work.tree]
     if name in open_names:
-        raise Refusal(f"{name} is open in STATUS: land it, or close its entry by write first")
-    found = [tree for tree in project.vc.trees(project) if tree.path.name == name] \
-        if project.vc else []
+        raise Refusal(f"{name} is open in STATUS: land it, or drop it, first")
+    found = [tree for tree in project.vc.trees(project) if name in
+             (tree.path.name, lifecycle.name_of_place(tree.path.name))] if project.vc else []
+    if any(common.same_path(tree.path, other) for tree in found for other in open_trees):
+        raise Refusal(f"the tree of {name} is an open work's place in STATUS")
+    closing = [work for work in common.current_works(project.status_text(), source)
+               if work.state in lifecycle.TERMINAL and work.tree
+               and any(common.same_path(tree.path, work.tree) for tree in found)]
+    if closing:
+        raise Refusal(f"the tree of {name} is the place of {closing[0].name} "
+                      f"({closing[0].id}), {closing[0].state}: its close removes it")
     if not found:
         raise Refusal(f"no tree named {name}")
     if len(found) > 1:
@@ -123,7 +130,7 @@ def retire(project, name):
         raise Refusal(f"{tree.path.as_posix()} is on no branch: its commits would be lost")
     if tree.branch in open_names:
         raise Refusal(f"{tree.branch}, the branch of {name}, is open in STATUS")
-    entries = common.agents()
+    entries = sessions.listing()
     if entries is None:
         raise Refusal("the session list is unavailable")
     shown = tree.path.as_posix()
@@ -131,13 +138,6 @@ def retire(project, name):
     if reason is not None:
         raise Refusal(f"kept {shown}: {reason}")
     common.say(ROLE, f"retired {name}: removed {shown}")
-
-
-def quietly(project):
-    try:
-        sweep(project, quiet=True)
-    except Refusal as refusal:
-        common.say(ROLE, f"refused: {refusal}")
 
 
 def main():

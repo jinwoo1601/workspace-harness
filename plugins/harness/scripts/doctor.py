@@ -252,7 +252,22 @@ def pre_commit(context):
                     f"run {install} in this project")]
 
 
-CHECKS = (kernel_copy, plugins, sections, slot_rules, pre_commit)
+def records(context):
+    value = context.project.facts.values.get(common.MEMORY, "")
+    path = context.project.place / value.replace("\\", "/").strip("/") / "STATUS.md"
+    if unfilled(value) or not path.is_file():
+        return []
+    try:
+        common.current_works(common.read_text(path), path.as_posix())
+    except common.Refusal as refusal:
+        return [finding(f"a STATUS line is not a work record or free text: {refusal}",
+                        "a record is written only by the harness's calls; give the line back "
+                        "its record form, or turn a 2.x started line into a record with the "
+                        "record migration call, migrate_records.py")]
+    return []
+
+
+CHECKS = (kernel_copy, plugins, sections, slot_rules, pre_commit, records)
 
 
 def findings(project, plugin=PLUGIN, home=None):

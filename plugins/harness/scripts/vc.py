@@ -9,7 +9,7 @@ from common import Refusal
 OPERATIONS = ("main_checkout", "gate", "record", "unstage", "place", "vacant", "cut", "drop",
               "clear_copy", "pending", "tree_head", "rewind", "commit", "head", "landed", "heads",
               "trees", "keep_reason", "remove_tree", "handoff", "spend_handoff",
-              "view", "landing", "on_main",
+              "view", "on_main",
               "contract", "landing_call", "memory_trees", "short", "branch", "home",
               "pending_paths", "land_tree")
 PLUGIN = Path(__file__).resolve().parents[1]
