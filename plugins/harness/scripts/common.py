@@ -348,21 +348,30 @@ def hash_of(root):
     return hashlib.sha256(normalised.encode("utf-8")).hexdigest()[:12]
 
 
-def plastic_project(folder):
+def stated_system(folder):
     claude_md = folder / "CLAUDE.md"
     try:
-        return claude_md.is_file() and read_facts(claude_md).values.get(SYSTEM) == "plastic"
+        return read_facts(claude_md).values.get(SYSTEM) if claude_md.is_file() else None
     except Refusal:
-        return False
+        return None
+
+
+def outside_git_project(start):
+    for folder in (start, *start.parents):
+        system = stated_system(folder)
+        if system == "none" or system == "plastic" and (folder / ".plastic").is_dir():
+            return folder
+        if system is not None:
+            return None
+    return None
 
 
 def inside_git(start):
-    workspace = next((folder for folder in (start, *start.parents)
-                      if (folder / ".plastic").is_dir()), None)
-    if workspace is None or not plastic_project(workspace) or shutil.which("git") is None:
+    project = outside_git_project(start)
+    if project is None or shutil.which("git") is None:
         return True
     top = run_git(start, "rev-parse", "--show-toplevel")
-    return top.returncode != 0 or Path(top.stdout.strip()).resolve() not in workspace.parents
+    return top.returncode != 0 or Path(top.stdout.strip()).resolve() not in project.parents
 
 
 def find_root(start):
